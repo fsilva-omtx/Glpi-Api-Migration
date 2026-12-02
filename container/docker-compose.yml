@@ -1,0 +1,84 @@
+# Stack de um GLPI 11 (destino): MariaDB + GLPI + nginx.
+# Use pelo Makefile desta pasta (make up), que carrega o .env da raiz.
+# Para rodar o compose direto, a partir desta pasta:
+#   docker compose --env-file ../.env up -d
+name: glpi
+
+services:
+  db:
+    image: mariadb:10.6
+    container_name: glpi_mysql
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Defina MYSQL_ROOT_PASSWORD no .env}
+      MYSQL_DATABASE: ${GLPI_DB_NAME:-glpi}
+      MYSQL_USER: ${GLPI_DB_USER:-glpi}
+      MYSQL_PASSWORD: ${GLPI_DB_PASSWORD:?Defina GLPI_DB_PASSWORD no .env}
+      TZ: America/Sao_Paulo
+    
+    volumes:
+      - glpi_db_data:/var/lib/mysql
+    
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      start_period: 10s
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+    networks:
+      - glpi_net
+
+  glpi:
+    image: glpi/glpi:11.0.5
+    container_name: glpi_app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+
+    environment:
+      TZ: America/Sao_Paulo
+      GLPI_CRONTAB_ENABLED: "1"
+      # Serviço e porta do banco definidos neste arquivo: não vêm do .env.
+      GLPI_DB_HOST: db
+      GLPI_DB_PORT: "3306"
+      GLPI_DB_NAME: ${GLPI_DB_NAME:-glpi}
+      GLPI_DB_USER: ${GLPI_DB_USER:-glpi}
+      GLPI_DB_PASSWORD: ${GLPI_DB_PASSWORD:?Defina GLPI_DB_PASSWORD no .env}
+    
+    volumes:
+      - glpi_data:/var/glpi
+      - glpi_plugins:/var/www/glpi/plugins
+      - glpi_marketplace:/var/www/glpi/marketplace
+    
+    networks:
+      - glpi_net
+
+  nginx:
+    image: nginx:stable
+    container_name: glpi_nginx
+    restart: unless-stopped
+    depends_on:
+      - glpi
+    ports:
+      # Padrão: só esta máquina (127.0.0.1) na porta 8081. Ajuste no .env.
+      - "${GLPI_BIND_ADDRESS:-127.0.0.1}:${GLPI_HTTP_PORT:-8081}:80"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - glpi_net
+
+volumes:
+  glpi_db_data:
+  glpi_data:
+  glpi_plugins:
+  glpi_marketplace:
+
+networks:
+  glpi_net:
+    driver: bridge

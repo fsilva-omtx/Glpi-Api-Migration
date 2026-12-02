@@ -1,0 +1,50 @@
+# =====================================================================
+# Segredos: cada pessoa cria o próprio .env a partir do .env.example
+# =====================================================================
+.env
+.env.*
+!.env.example
+
+# =====================================================================
+# Dados da migração: ficam só na máquina de quem executa
+# =====================================================================
+dados/*
+!dados/.gitkeep
+
+# Saídas que o código atual grava na pasta de execução quando
+# --depara-file / --task-cache não são informados, e saídas redirecionadas
+*_depara.json
+*_origem.json
+*_source.json
+*_target.json
+*_dryrun.txt
+*_execucao.txt
+*.log
+
+# =====================================================================
+# Backups e dumps do GLPI (contêm a base inteira)
+# =====================================================================
+backups/
+*.sql
+*.sql.gz
+*.tar.gz
+*.zip
+
+# =====================================================================
+# Python
+# =====================================================================
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# =====================================================================
+# Editor, ferramentas e sistema operacional
+# =====================================================================
+.vscode/
+.idea/
+.claude/settings.local.json
+*.swp
+.DS_Store
+Thumbs.db

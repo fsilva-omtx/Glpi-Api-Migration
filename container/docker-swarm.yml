@@ -1,0 +1,113 @@
+# Stack de um GLPI 11 (destino) para Docker Swarm: MariaDB + GLPI + nginx.
+# Use pelo Makefile desta pasta (make swarm-up): o docker stack deploy
+# não lê arquivo .env, e o Makefile exporta as variáveis do .env da raiz.
+version: "3.9"
+
+services:
+
+  db:
+    image: mariadb:10.6
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Defina MYSQL_ROOT_PASSWORD no .env}
+      MYSQL_DATABASE: ${GLPI_DB_NAME:-glpi}
+      MYSQL_USER: ${GLPI_DB_USER:-glpi}
+      MYSQL_PASSWORD: ${GLPI_DB_PASSWORD:?Defina GLPI_DB_PASSWORD no .env}
+      TZ: America/Sao_Paulo
+    
+    volumes:
+      - glpi_db_data:/var/lib/mysql
+    
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      start_period: 10s
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    
+    networks:
+      - glpi_net
+    
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: any
+      # Volume local: o banco precisa rodar sempre no mesmo nó.
+      placement:
+        constraints:
+          - node.role == manager
+
+  glpi:
+
+    image: glpi/glpi:11.0.5
+    
+    environment:
+      TZ: America/Sao_Paulo
+      GLPI_CRONTAB_ENABLED: "1"
+      # Serviço e porta do banco definidos neste arquivo: não vêm do .env.
+      GLPI_DB_HOST: db
+      GLPI_DB_PORT: "3306"
+      GLPI_DB_NAME: ${GLPI_DB_NAME:-glpi}
+      GLPI_DB_USER: ${GLPI_DB_USER:-glpi}
+      GLPI_DB_PASSWORD: ${GLPI_DB_PASSWORD:?Defina GLPI_DB_PASSWORD no .env}
+    
+    volumes:
+      - glpi_data:/var/glpi
+      - glpi_plugins:/var/www/glpi/plugins
+      - glpi_marketplace:/var/www/glpi/marketplace
+    
+    networks:
+      - glpi_net
+    
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: any
+      # Volumes locais: o GLPI precisa rodar sempre no mesmo nó.
+      placement:
+        constraints:
+          - node.role == manager
+
+  nginx:
+
+    image: nginx:stable
+  
+    ports:
+      # No Swarm a porta é publicada em todos os nós (GLPI_BIND_ADDRESS não se aplica).
+      - target: 80
+        published: ${GLPI_HTTP_PORT:-8081}
+        protocol: tcp
+        mode: ingress
+  
+    configs:
+      - source: nginx_default_conf
+        target: /etc/nginx/conf.d/default.conf
+        mode: 0444
+  
+    networks:
+      - glpi_net
+  
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: any
+
+volumes:
+  glpi_db_data:
+  glpi_data:
+  glpi_plugins:
+  glpi_marketplace:
+
+networks:
+  glpi_net:
+    driver: overlay
+
+configs:
+  nginx_default_conf:
+    # Config do Swarm não pode ser alterada depois de criada. A cada mudança
+    # no nginx/default.conf, troque o sufixo (_v2, _v3...) antes do deploy.
+    name: glpi_nginx_default_conf_v2
+    file: ./nginx/default.conf
