@@ -6,13 +6,9 @@ import time
 import uuid
 from typing import Any
 
-from app.glpi.glpi_api import (
+from GLPI.app.glpi.client import (
     GLPIClient,
     get_config,
-    is_scalar,
-    load_env_file,
-    parse_csv,
-    parse_json_env,
 )
 
 
@@ -55,15 +51,15 @@ def sanitize_payload(
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {}
 
-    for field in item.keys() if fields is None else fields:
-        if field in EXCLUDED_FIELDS or field in skip_fields or field not in item:
-            continue
-        value = item[field]
-        mapping = field_maps.get(field, {})
-        if mapping and value is not None and str(value) in mapping:
-            value = mapping[str(value)]
-        if is_scalar(value):
-            payload[field] = value
+    # for field in item.keys() if fields is None else fields:
+    #     if field in EXCLUDED_FIELDS or field in skip_fields or field not in item:
+    #         continue
+    #     value = item[field]
+    #     mapping = field_maps.get(field, {})
+    #     if mapping and value is not None and str(value) in mapping:
+    #         value = mapping[str(value)]
+    #     if is_scalar(value):
+    #         payload[field] = value
 
     return payload
 
@@ -107,116 +103,116 @@ def list_all_items(
     # Itemtype sem lixeira ignora o filtro e devolveria os mesmos ids de novo.
     return list({int(item["id"]): item for item in items}.values())
 
-def migrate(args: argparse.Namespace) -> int:
-    if args.fields == ALL_FIELDS:
-        fields = None
-    else:
-        fields = parse_csv(args.fields, DEFAULT_FIELDS)
-    match_fields = parse_csv(args.match_fields, DEFAULT_MATCH_FIELDS)
-    field_maps = parse_json_env("GLPI_FIELD_MAPS")
-    self_refs = SELF_REFERENCE_FIELDS.get(args.itemtype, [])
+# def migrate(args: argparse.Namespace) -> int:
+#     if args.fields == ALL_FIELDS:
+#         fields = None
+#     else:
+#         fields = parse_csv(args.fields, DEFAULT_FIELDS)
+#     match_fields = parse_csv(args.match_fields, DEFAULT_MATCH_FIELDS)
+#     field_maps = parse_json_env("GLPI_FIELD_MAPS")
+#     self_refs = SELF_REFERENCE_FIELDS.get(args.itemtype, [])
 
-    with GLPIClient(get_config("SOURCE", "source")) as source, GLPIClient(
-        get_config("TARGET", "target")
-    ) as target:
-        source_items = list_all_items(
-            source, args.itemtype, args.range_size, args.include_deleted
-        )
-        target_items = list_all_items(
-            target, args.itemtype, args.range_size, args.include_deleted
-        )
-        target_index = {build_key(item, match_fields): item for item in target_items}
-        target_by_id = {int(item["id"]): item for item in target_items}
-        id_map: dict[int, int] = {}
-        created_ids: set[int] = set()
+#     with GLPIClient(get_config("SOURCE", "source")) as source, GLPIClient(
+#         get_config("TARGET", "target")
+#     ) as target:
+#         source_items = list_all_items(
+#             source, args.itemtype, args.range_size, args.include_deleted
+#         )
+#         target_items = list_all_items(
+#             target, args.itemtype, args.range_size, args.include_deleted
+#         )
+#         target_index = {build_key(item, match_fields): item for item in target_items}
+#         target_by_id = {int(item["id"]): item for item in target_items}
+#         id_map: dict[int, int] = {}
+#         created_ids: set[int] = set()
 
-        created = 0
-        updated = 0
-        skipped = 0
-        linked = 0
+#         created = 0
+#         updated = 0
+#         skipped = 0
+#         linked = 0
 
-        print(f"Itemtype: {args.itemtype}")
-        print(f"Origem: {len(source_items)} item(s)")
-        print(f"Destino: {len(target_items)} item(s)")
-        print(f"Campos migrados: {'todos' if fields is None else ', '.join(fields)}")
-        print(f"Chave de comparacao: {', '.join(match_fields)}")
-        print("Modo: execucao" if args.execute else "Modo: dry-run")
+#         print(f"Itemtype: {args.itemtype}")
+#         print(f"Origem: {len(source_items)} item(s)")
+#         print(f"Destino: {len(target_items)} item(s)")
+#         print(f"Campos migrados: {'todos' if fields is None else ', '.join(fields)}")
+#         print(f"Chave de comparacao: {', '.join(match_fields)}")
+#         print("Modo: execucao" if args.execute else "Modo: dry-run")
 
-        for item in source_items:
-            name = item.get("name") or item.get("completename") or f"id={item.get('id')}"
-            key = build_key(item, match_fields)
-            payload = sanitize_payload(item, fields, field_maps, self_refs)
-            target_item = target_index.get(key)
+#         for item in source_items:
+#             name = item.get("name") or item.get("completename") or f"id={item.get('id')}"
+#             key = build_key(item, match_fields)
+#             payload = sanitize_payload(item, fields, field_maps, self_refs)
+#             target_item = target_index.get(key)
 
-            if not payload:
-                print(f"SKIP   {name}: sem payload valido")
-                skipped += 1
-                continue
+#             if not payload:
+#                 print(f"SKIP   {name}: sem payload valido")
+#                 skipped += 1
+#                 continue
 
-            if target_item:
-                id_map[int(item["id"])] = int(target_item["id"])
-                if not args.update_existing:
-                    print(f"SKIP   {name}: ja existe")
-                    skipped += 1
-                    continue
+#             if target_item:
+#                 id_map[int(item["id"])] = int(target_item["id"])
+#                 if not args.update_existing:
+#                     print(f"SKIP   {name}: ja existe")
+#                     skipped += 1
+#                     continue
 
-                changes = compute_changes(payload, target_item, match_fields)
-                if not changes:
-                    print(f"SKIP   {name}: sem diferencas")
-                    skipped += 1
-                    continue
+#                 changes = compute_changes(payload, target_item, match_fields)
+#                 if not changes:
+#                     print(f"SKIP   {name}: sem diferencas")
+#                     skipped += 1
+#                     continue
 
-                if args.execute:
-                    target.update_item(args.itemtype, int(target_item["id"]), changes)
-                print(f"UPDATE {name}: {json.dumps(changes, ensure_ascii=False)}")
-                updated += 1
-                continue
+#                 if args.execute:
+#                     target.update_item(args.itemtype, int(target_item["id"]), changes)
+#                 print(f"UPDATE {name}: {json.dumps(changes, ensure_ascii=False)}")
+#                 updated += 1
+#                 continue
 
-            if args.execute:
-                result = target.add_item(args.itemtype, payload)
-                id_map[int(item["id"])] = int(result["id"])
-                print(f"CREATE {name}: novo id={result.get('id')}")
-            else:
-                id_map[int(item["id"])] = PENDENTE
-                print(f"CREATE {name}: {json.dumps(payload, ensure_ascii=False)}")
-            created_ids.add(int(item["id"]))
-            created += 1
+#             if args.execute:
+#                 result = target.add_item(args.itemtype, payload)
+#                 id_map[int(item["id"])] = int(result["id"])
+#                 print(f"CREATE {name}: novo id={result.get('id')}")
+#             else:
+#                 id_map[int(item["id"])] = PENDENTE
+#                 print(f"CREATE {name}: {json.dumps(payload, ensure_ascii=False)}")
+#             created_ids.add(int(item["id"]))
+#             created += 1
 
-        # Segunda passada: pai e template, ja com os ids do destino.
-        for item in source_items:
-            target_id = id_map.get(int(item["id"]))
-            if target_id is None:
-                continue
-            if int(item["id"]) not in created_ids and not args.update_existing:
-                continue
-            name = item.get("name") or f"id={item.get('id')}"
-            current = target_by_id.get(target_id, {})
-            links: dict[str, Any] = {}
-            for field in self_refs:
-                if fields is not None and field not in fields:
-                    continue
-                source_ref = int(item.get(field) or 0)
-                if source_ref <= 0:
-                    continue
-                if source_ref not in id_map:
-                    print(f"AVISO  {name}: {field}={source_ref} nao esta na origem migrada")
-                    continue
-                if current.get(field) != id_map[source_ref]:
-                    links[field] = id_map[source_ref]
-            if not links:
-                continue
-            if args.execute:
-                target.update_item(args.itemtype, target_id, links)
-            print(f"LINK   {name}: {json.dumps(links, ensure_ascii=False)}")
-            linked += 1
+#         # Segunda passada: pai e template, ja com os ids do destino.
+#         for item in source_items:
+#             target_id = id_map.get(int(item["id"]))
+#             if target_id is None:
+#                 continue
+#             if int(item["id"]) not in created_ids and not args.update_existing:
+#                 continue
+#             name = item.get("name") or f"id={item.get('id')}"
+#             current = target_by_id.get(target_id, {})
+#             links: dict[str, Any] = {}
+#             for field in self_refs:
+#                 if fields is not None and field not in fields:
+#                     continue
+#                 source_ref = int(item.get(field) or 0)
+#                 if source_ref <= 0:
+#                     continue
+#                 if source_ref not in id_map:
+#                     print(f"AVISO  {name}: {field}={source_ref} nao esta na origem migrada")
+#                     continue
+#                 if current.get(field) != id_map[source_ref]:
+#                     links[field] = id_map[source_ref]
+#             if not links:
+#                 continue
+#             if args.execute:
+#                 target.update_item(args.itemtype, target_id, links)
+#             print(f"LINK   {name}: {json.dumps(links, ensure_ascii=False)}")
+#             linked += 1
 
-        print(
-            f"Resumo -> created={created} updated={updated} "
-            f"skipped={skipped} linked={linked}"
-        )
-        if args.with_tasks and args.itemtype == "Project":
-            migrate_tasks(source, target, args, id_map, field_maps)
-        return 0
+#         print(
+#             f"Resumo -> created={created} updated={updated} "
+#             f"skipped={skipped} linked={linked}"
+#         )
+#         if args.with_tasks and args.itemtype == "Project":
+#             migrate_tasks(source, target, args, id_map, field_maps)
+#         return 0
     
 def sweep_by_id(
     client: GLPIClient,
@@ -495,25 +491,25 @@ def build_parser() -> argparse.ArgumentParser:
 
     return parser
 
-def main() -> int:
-    parser = build_parser()
-    args = parser.parse_args()
-    load_env_file(".env")
-    load_env_file(args.env_file)
+# def main() -> int:
+#     parser = build_parser()
+#     args = parser.parse_args()
+#     load_env_file(".env")
+#     load_env_file(args.env_file)
 
-    if args.command == "inspect":
-        if args.side in {"source", "both"}:
-            inspect_side("source", args.itemtype, args.range_size, args.sample_limit)
-        if args.side in {"target", "both"}:
-            inspect_side("target", args.itemtype, args.range_size, args.sample_limit)
-        return 0
+#     if args.command == "inspect":
+#         if args.side in {"source", "both"}:
+#             inspect_side("source", args.itemtype, args.range_size, args.sample_limit)
+#         if args.side in {"target", "both"}:
+#             inspect_side("target", args.itemtype, args.range_size, args.sample_limit)
+#         return 0
 
-    if args.command == "migrate":
-        return migrate(args)
+#     if args.command == "migrate":
+#         return migrate(args)
 
-    parser.print_help()
-    return 1
+#     parser.print_help()
+#     return 1
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+# if __name__ == "__main__":
+#     raise SystemExit(main())

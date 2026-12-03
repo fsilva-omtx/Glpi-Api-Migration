@@ -7,49 +7,24 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
+def normalize_base_url(
+    value: str
+) -> str:
+    """_summary_
 
-def load_env_file(path: str) -> None:
-    if not path or not os.path.exists(path):
-        return
+    Args:
+        value (str): _description_
 
-    with open(path, "r", encoding="utf-8") as handle:
-        for raw_line in handle:
-            line = raw_line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            os.environ.setdefault(key.strip(), value.strip().strip("'").strip('"'))
-
-
-def parse_csv(value: str | None, default: list[str]) -> list[str]:
-    if not value:
-        return list(default)
-    return [item.strip() for item in value.split(",") if item.strip()]
-
-
-def parse_json_env(name: str) -> dict[str, Any]:
-    raw = os.getenv(name, "").strip()
-    if not raw:
-        return {}
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise SystemExit(f"Variavel {name} contem JSON invalido: {exc}") from exc
-    if not isinstance(data, dict):
-        raise SystemExit(f"Variavel {name} deve ser um objeto JSON.")
-    return data
-
-
-def normalize_base_url(value: str) -> str:
+    Returns:
+        str: _description_
+    """
+    
     value = value.rstrip("/")
+    
     if value.endswith("/apirest.php"):
         return value
-    return f"{value}/apirest.php"
-
-
-def is_scalar(value: Any) -> bool:
-    return value is None or isinstance(value, (str, int, float, bool))
-
+    
+    return f"{value}/apirest.api"
 
 @dataclass
 class GLPIConfig:
@@ -57,7 +32,6 @@ class GLPIConfig:
     base_url: str
     app_token: str
     user_token: str
-
 
 class GLPIClient:
     def __init__(self, config: GLPIConfig):
@@ -232,7 +206,6 @@ class GLPIClient:
             ) from exc
         except urllib.error.URLError as exc:
             raise SystemExit(f"Erro de conexao em {self.config.name}: {exc}") from exc
-
 
 def get_config(prefix: str, label: str) -> GLPIConfig:
     base_url = os.getenv(f"{prefix}_GLPI_URL", "").strip()

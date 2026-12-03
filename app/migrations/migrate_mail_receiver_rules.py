@@ -3,12 +3,9 @@ import argparse
 import json
 from typing import Any
 
-from app.glpi.glpi_api import (
+from GLPI.app.glpi.client import (
     GLPIClient,
     get_config,
-    is_scalar,
-    load_env_file,
-    parse_json_env,
 )
 
 
@@ -56,23 +53,23 @@ def label(item: dict[str, Any]) -> str:
     return item.get("name") or f"id={item.get('id')}"
 
 
-def sanitize_payload(
-    item: dict[str, Any],
-    fields: list[str],
-    excluded: set[str],
-    field_maps: dict[str, dict[str, Any]],
-) -> dict[str, Any]:
-    payload: dict[str, Any] = {}
-    for field in fields:
-        if field in excluded or field not in item:
-            continue
-        value = item[field]
-        mapping = field_maps.get(field, {})
-        if mapping and value is not None and str(value) in mapping:
-            value = mapping[str(value)]
-        if is_scalar(value):
-            payload[field] = value
-    return payload
+# def sanitize_payload(
+#     item: dict[str, Any],
+#     fields: list[str],
+#     excluded: set[str],
+#     field_maps: dict[str, dict[str, Any]],
+# ) -> dict[str, Any]:
+#     payload: dict[str, Any] = {}
+#     for field in fields:
+#         if field in excluded or field not in item:
+#             continue
+#         value = item[field]
+#         mapping = field_maps.get(field, {})
+#         if mapping and value is not None and str(value) in mapping:
+#             value = mapping[str(value)]
+#         if is_scalar(value):
+#             payload[field] = value
+#     return payload
 
 
 def fetch_rule_bundle(client: GLPIClient, rule: dict[str, Any]) -> dict[str, Any]:
@@ -111,83 +108,83 @@ def inspect_side(label_name: str, sample_limit: int, subtype: str) -> None:
                 print(f"    erro ao ler subitens: {exc}")
 
 
-def migrate(args: argparse.Namespace) -> int:
-    rule_maps = parse_json_env("GLPI_RULE_FIELD_MAPS")
-    child_maps = parse_json_env("GLPI_RULE_CHILD_FIELD_MAPS")
+# def migrate(args: argparse.Namespace) -> int:
+#     rule_maps = parse_json_env("GLPI_RULE_FIELD_MAPS")
+#     child_maps = parse_json_env("GLPI_RULE_CHILD_FIELD_MAPS")
 
-    with GLPIClient(get_config("SOURCE", "source")) as source, GLPIClient(
-        get_config("TARGET", "target")
-    ) as target:
-        source_rules = list_mail_receiver_rules(source, args.rule_subtype)
-        target_rules = list_mail_receiver_rules(target, args.rule_subtype)
-        target_by_name = {str(rule.get("name")).strip().lower(): rule for rule in target_rules}
+#     with GLPIClient(get_config("SOURCE", "source")) as source, GLPIClient(
+#         get_config("TARGET", "target")
+#     ) as target:
+#         source_rules = list_mail_receiver_rules(source, args.rule_subtype)
+#         target_rules = list_mail_receiver_rules(target, args.rule_subtype)
+#         target_by_name = {str(rule.get("name")).strip().lower(): rule for rule in target_rules}
 
-        created = 0
-        skipped = 0
-        errors = 0
+#         created = 0
+#         skipped = 0
+#         errors = 0
 
-        print(f"Origem: {len(source_rules)} regra(s)")
-        print(f"Destino: {len(target_rules)} regra(s)")
-        print("Modo: execucao" if args.execute else "Modo: dry-run")
+#         print(f"Origem: {len(source_rules)} regra(s)")
+#         print(f"Destino: {len(target_rules)} regra(s)")
+#         print("Modo: execucao" if args.execute else "Modo: dry-run")
 
-        for source_rule in source_rules:
-            rule_name = label(source_rule)
-            match_key = str(source_rule.get("name")).strip().lower()
+#         for source_rule in source_rules:
+#             rule_name = label(source_rule)
+#             match_key = str(source_rule.get("name")).strip().lower()
 
-            if match_key in target_by_name and not args.recreate_existing:
-                print(f"SKIP   {rule_name}: ja existe no destino")
-                skipped += 1
-                continue
+#             if match_key in target_by_name and not args.recreate_existing:
+#                 print(f"SKIP   {rule_name}: ja existe no destino")
+#                 skipped += 1
+#                 continue
 
-            try:
-                bundle = fetch_rule_bundle(source, source_rule)
-                rule_payload = sanitize_payload(
-                    bundle["rule"],
-                    DEFAULT_RULE_FIELDS,
-                    RULE_EXCLUDED_FIELDS,
-                    rule_maps,
-                )
-                rule_payload["sub_type"] = args.rule_subtype
-                criteria_payloads = [
-                    sanitize_payload(item, DEFAULT_CHILD_FIELDS, CHILD_EXCLUDED_FIELDS, child_maps)
-                    for item in bundle["criteria"]
-                ]
-                action_payloads = [
-                    sanitize_payload(item, DEFAULT_CHILD_FIELDS, CHILD_EXCLUDED_FIELDS, child_maps)
-                    for item in bundle["actions"]
-                ]
+#             try:
+#                 bundle = fetch_rule_bundle(source, source_rule)
+#                 rule_payload = sanitize_payload(
+#                     bundle["rule"],
+#                     DEFAULT_RULE_FIELDS,
+#                     RULE_EXCLUDED_FIELDS,
+#                     rule_maps,
+#                 )
+#                 rule_payload["sub_type"] = args.rule_subtype
+#                 criteria_payloads = [
+#                     sanitize_payload(item, DEFAULT_CHILD_FIELDS, CHILD_EXCLUDED_FIELDS, child_maps)
+#                     for item in bundle["criteria"]
+#                 ]
+#                 action_payloads = [
+#                     sanitize_payload(item, DEFAULT_CHILD_FIELDS, CHILD_EXCLUDED_FIELDS, child_maps)
+#                     for item in bundle["actions"]
+#                 ]
 
-                if not args.execute:
-                    print(
-                        f"CREATE {rule_name}: "
-                        f"rule={json.dumps(rule_payload, ensure_ascii=False)} "
-                        f"criteria={len(criteria_payloads)} actions={len(action_payloads)}"
-                    )
-                    created += 1
-                    continue
+#                 if not args.execute:
+#                     print(
+#                         f"CREATE {rule_name}: "
+#                         f"rule={json.dumps(rule_payload, ensure_ascii=False)} "
+#                         f"criteria={len(criteria_payloads)} actions={len(action_payloads)}"
+#                     )
+#                     created += 1
+#                     continue
 
-                result = target.add_item(RULE_ITEMTYPE, rule_payload)
-                new_rule_id = int(result["id"])
+#                 result = target.add_item(RULE_ITEMTYPE, rule_payload)
+#                 new_rule_id = int(result["id"])
 
-                for payload in criteria_payloads:
-                    if payload:
-                        target.add_subitem(RULE_ITEMTYPE, new_rule_id, CRITERIA_ITEMTYPE, payload)
+#                 for payload in criteria_payloads:
+#                     if payload:
+#                         target.add_subitem(RULE_ITEMTYPE, new_rule_id, CRITERIA_ITEMTYPE, payload)
 
-                for payload in action_payloads:
-                    if payload:
-                        target.add_subitem(RULE_ITEMTYPE, new_rule_id, ACTION_ITEMTYPE, payload)
+#                 for payload in action_payloads:
+#                     if payload:
+#                         target.add_subitem(RULE_ITEMTYPE, new_rule_id, ACTION_ITEMTYPE, payload)
 
-                print(
-                    f"CREATE {rule_name}: novo id={new_rule_id}, "
-                    f"criteria={len(criteria_payloads)}, actions={len(action_payloads)}"
-                )
-                created += 1
-            except Exception as exc:
-                print(f"ERROR  {rule_name}: {exc}")
-                errors += 1
+#                 print(
+#                     f"CREATE {rule_name}: novo id={new_rule_id}, "
+#                     f"criteria={len(criteria_payloads)}, actions={len(action_payloads)}"
+#                 )
+#                 created += 1
+#             except Exception as exc:
+#                 print(f"ERROR  {rule_name}: {exc}")
+#                 errors += 1
 
-        print(f"Resumo -> created={created} skipped={skipped} errors={errors}")
-        return 1 if errors else 0
+#         print(f"Resumo -> created={created} skipped={skipped} errors={errors}")
+#         return 1 if errors else 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -219,25 +216,25 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> int:
-    parser = build_parser()
-    args = parser.parse_args()
-    load_env_file(".env")
-    load_env_file(args.env_file)
+# def main() -> int:
+#     parser = build_parser()
+#     args = parser.parse_args()
+#     load_env_file(".env")
+#     load_env_file(args.env_file)
 
-    if args.command == "inspect":
-        if args.side in {"source", "both"}:
-            inspect_side("source", args.sample_limit, args.rule_subtype)
-        if args.side in {"target", "both"}:
-            inspect_side("target", args.sample_limit, args.rule_subtype)
-        return 0
+#     if args.command == "inspect":
+#         if args.side in {"source", "both"}:
+#             inspect_side("source", args.sample_limit, args.rule_subtype)
+#         if args.side in {"target", "both"}:
+#             inspect_side("target", args.sample_limit, args.rule_subtype)
+#         return 0
 
-    if args.command == "migrate":
-        return migrate(args)
+#     if args.command == "migrate":
+#         return migrate(args)
 
-    parser.print_help()
-    return 1
+#     parser.print_help()
+#     return 1
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+# if __name__ == "__main__":
+#     raise SystemExit(main())

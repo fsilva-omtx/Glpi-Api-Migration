@@ -3,12 +3,9 @@ import json
 import os
 from typing import Any
 
-from app.glpi.glpi_api import (
+from GLPI.app.glpi.client import (
     GLPIClient,
     get_config,
-    is_scalar,
-    load_env_file,
-    parse_json_env,
 )
 
 DEFAULT_LIMIT = 50
@@ -108,79 +105,79 @@ def fetch_actors(
             actors[kind].append(actor)
     return actors    
 
-def migrate(args: argparse.Namespace) -> int:
-    mapper = FieldMapper(parse_json_env("GLPI_FIELD_MAPS"))
-    depara = load_depara(args.depara_file)
-    created = 0
-    updated = 0
-    skipped = 0
+# def migrate(args: argparse.Namespace) -> int:
+#     mapper = FieldMapper(parse_json_env("GLPI_FIELD_MAPS"))
+#     depara = load_depara(args.depara_file)
+#     created = 0
+#     updated = 0
+#     skipped = 0
 
-    with GLPIClient(get_config("SOURCE", "source")) as source, GLPIClient(
-        get_config("TARGET", "target")
-    ) as target:
-        profile = source._request("GET", "getActiveProfile")["active_profile"]
-        if not int(profile.get("ticket") or 0) & TICKET_READALL:
-            print(
-                f"AVISO  perfil {profile.get('name')} sem 'Ver todos' em Chamados: "
-                "a origem so lista parte dos tickets"
-            )
+#     with GLPIClient(get_config("SOURCE", "source")) as source, GLPIClient(
+#         get_config("TARGET", "target")
+#     ) as target:
+#         profile = source._request("GET", "getActiveProfile")["active_profile"]
+#         if not int(profile.get("ticket") or 0) & TICKET_READALL:
+#             print(
+#                 f"AVISO  perfil {profile.get('name')} sem 'Ver todos' em Chamados: "
+#                 "a origem so lista parte dos tickets"
+#             )
 
-        tickets, total = fetch_tickets(source, args)
-        print(f"Origem: {total if total is not None else '?'} ticket(s) visiveis")
-        print(
-            f"Lote: {len(tickets)} ticket(s) a partir da posicao {args.start}, "
-            f"ordem por id {args.order}"
-        )
-        print(f"Ja migrados no de-para: {len(depara)} ({args.depara_file})")
-        print("Modo: execucao" if args.execute else "Modo: dry-run")
+#         tickets, total = fetch_tickets(source, args)
+#         print(f"Origem: {total if total is not None else '?'} ticket(s) visiveis")
+#         print(
+#             f"Lote: {len(tickets)} ticket(s) a partir da posicao {args.start}, "
+#             f"ordem por id {args.order}"
+#         )
+#         print(f"Ja migrados no de-para: {len(depara)} ({args.depara_file})")
+#         print("Modo: execucao" if args.execute else "Modo: dry-run")
 
-        for ticket in tickets:
-            source_id = int(ticket["id"])
-            label = f"#{source_id} {ticket.get('name') or '(sem titulo)'}"
-            payload = {
-                field: mapper.map(field, value)
-                for field, value in ticket.items()
-                if field not in EXCLUDED_FIELDS and is_scalar(value)
-            }
+#         for ticket in tickets:
+#             source_id = int(ticket["id"])
+#             label = f"#{source_id} {ticket.get('name') or '(sem titulo)'}"
+#             payload = {
+#                 field: mapper.map(field, value)
+#                 for field, value in ticket.items()
+#                 if field not in EXCLUDED_FIELDS and is_scalar(value)
+#             }
 
-            if source_id in depara:
-                target_id = depara[source_id]
-                if not args.update_existing:
-                    print(f"SKIP   {label}: ja migrado como #{target_id}")
-                    skipped += 1
-                    continue
-                current = target.get_item("Ticket", target_id)
-                changes = {key: value for key, value in payload.items() if current.get(key) != value}
-                if not changes:
-                    print(f"SKIP   {label}: sem diferencas")
-                    skipped += 1
-                    continue
-                if args.execute:
-                    target.update_item("Ticket", target_id, {**changes, **UPDATE_FLAGS})
-                print(f"UPDATE {label}: {', '.join(changes)}")
-                updated += 1
-                continue
+#             if source_id in depara:
+#                 target_id = depara[source_id]
+#                 if not args.update_existing:
+#                     print(f"SKIP   {label}: ja migrado como #{target_id}")
+#                     skipped += 1
+#                     continue
+#                 current = target.get_item("Ticket", target_id)
+#                 changes = {key: value for key, value in payload.items() if current.get(key) != value}
+#                 if not changes:
+#                     print(f"SKIP   {label}: sem diferencas")
+#                     skipped += 1
+#                     continue
+#                 if args.execute:
+#                     target.update_item("Ticket", target_id, {**changes, **UPDATE_FLAGS})
+#                 print(f"UPDATE {label}: {', '.join(changes)}")
+#                 updated += 1
+#                 continue
 
-            actors = fetch_actors(source, source_id, mapper)
-            actor_summary = " ".join(f"{kind}={len(items)}" for kind, items in actors.items())
-            if args.execute:
-                result = target.add_item("Ticket", {**payload, "_actors": actors, **CREATE_FLAGS})
-                depara[source_id] = int(result["id"])
-                save_depara(args.depara_file, depara)
-                print(
-                    f"CREATE {label}: novo #{result.get('id')} "
-                    f"status={ticket.get('status')} {actor_summary}"
-                )
-            else:
-                print(f"CREATE {label}: status={ticket.get('status')} {actor_summary}")
-            created += 1
+#             actors = fetch_actors(source, source_id, mapper)
+#             actor_summary = " ".join(f"{kind}={len(items)}" for kind, items in actors.items())
+#             if args.execute:
+#                 result = target.add_item("Ticket", {**payload, "_actors": actors, **CREATE_FLAGS})
+#                 depara[source_id] = int(result["id"])
+#                 save_depara(args.depara_file, depara)
+#                 print(
+#                     f"CREATE {label}: novo #{result.get('id')} "
+#                     f"status={ticket.get('status')} {actor_summary}"
+#                 )
+#             else:
+#                 print(f"CREATE {label}: status={ticket.get('status')} {actor_summary}")
+#             created += 1
 
-        print(f"Resumo -> created={created} updated={updated} skipped={skipped}")
-        if mapper.missing:
-            print("Ids copiados sem de-para no GLPI_FIELD_MAPS (confira se sao os mesmos no destino):")
-            for key, values in sorted(mapper.missing.items()):
-                print(f"  {key}: {sorted(values, key=str)}")
-        return 0
+#         print(f"Resumo -> created={created} updated={updated} skipped={skipped}")
+#         if mapper.missing:
+#             print("Ids copiados sem de-para no GLPI_FIELD_MAPS (confira se sao os mesmos no destino):")
+#             for key, values in sorted(mapper.missing.items()):
+#                 print(f"  {key}: {sorted(values, key=str)}")
+#         return 0
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -219,14 +216,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--execute", action="store_true")
     return parser
 
-def main() -> int:
-    args = build_parser().parse_args()
-    if args.limit < 1 or args.start < 0 or args.range_size < 1:
-        raise SystemExit("--limit e --range-size precisam ser >= 1, e --start >= 0.")
-    load_env_file(".env")
-    load_env_file(args.env_file)
-    return migrate(args)
+# def main() -> int:
+#     args = build_parser().parse_args()
+#     if args.limit < 1 or args.start < 0 or args.range_size < 1:
+#         raise SystemExit("--limit e --range-size precisam ser >= 1, e --start >= 0.")
+#     load_env_file(".env")
+#     load_env_file(args.env_file)
+#     return migrate(args)
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+# if __name__ == "__main__":
+#     raise SystemExit(main())
