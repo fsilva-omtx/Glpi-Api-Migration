@@ -1,231 +1,115 @@
-#!/usr/bin/env python3
 import json
-import os
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+
 from typing import Any
+from app.config import settings
 
-def normalize_base_url(
-    value: str
-) -> str:
-    """_summary_
+def send_request(
+    side: str,
+    method: str,
+    endpoint: str,
+    session_token: str | None = None,
+    query: dict[str, str] | None = None,
+    payload: dict[str, Any] | None = None,
+    extra_header: dict[str, str] | None = None,
+) -> tuple[Any, Any]:
+    """Faz uma chamada à API REST do GLPI do lado informado ("source" ou "target").
 
-    Args:
-        value (str): _description_
-
-    Returns:
-        str: _description_
+    A URL e o App-Token vêm do settings. Devolve (dados, cabeçalhos da resposta).
     """
     
-    value = value.rstrip("/")
+    url = settings.SOURCE_GLPI_URL if side == "source" else settings.TARGET_GLPI_URL
+    app_token = settings.SOURCE_GLPI_APP_TOKEN if side == "source" else settings.TARGET_GLPI_APP_TOKEN
     
-    if value.endswith("/apirest.php"):
-        return value
+    if not url:
+        raise ValueError("Url nao informada, Informe SOURCE_GLPI_URL no .env")
     
-    return f"{value}/apirest.api"
+    base_url = url.rstrip("/")
+    if not base_url.endswith("/apirest.php"):
+        base_url = f"{base_url}/apirest.php"
+        
+    full_url = f"{base_url}/{endpoint.lstrip('/')}"
+    if query:
+        full_url = f"{full_url}?{urllib.parse.urlencode(query)}" 
 
-@dataclass
-class GLPIConfig:
-    name: str
-    base_url: str
-    app_token: str
-    user_token: str
-
-class GLPIClient:
-    def __init__(self, config: GLPIConfig):
-        self.config = config
-        self.session_token: str | None = None
-
-    def __enter__(self) -> "GLPIClient":
-        self.init_session()
-        return self
-
-    def __exit__(self, exc_type, exc, tb) -> None:
-        self.kill_session()
-
-    def init_session(self) -> None:
-        payload = self._request(
-            "GET",
-            "initSession",
-            extra_headers={"Authorization": f"user_token {self.config.user_token}"},
-        )
-        token = payload.get("session_token")
-        if not token:
-            raise SystemExit(f"Nao foi possivel iniciar sessao em {self.config.name}.")
-        self.session_token = token
-
-    def kill_session(self) -> None:
-        if not self.session_token:
-            return
-        try:
-            self._request("GET", "killSession")
-        except Exception:
-            pass
-        self.session_token = None
-
-    def list_items(
-        self, itemtype: str, range_size: int = 100, is_deleted: bool = False,
-    ) -> list[dict[str, Any]]:
-        items: list[dict[str, Any]] = []
-        offset = 0
-
-        while True:
-            query = {
-                "range": f"{offset}-{offset + range_size - 1}",
-                "expand_dropdowns": "false",
-                "get_hateoas": "false",
-                "is_deleted": "1" if is_deleted else "0",
-            }
-            data, headers = self._request_with_headers("GET", f"{itemtype}/", query=query)
-            if not isinstance(data, list):
-                raise SystemExit(f"Resposta inesperada ao listar {itemtype} em {self.config.name}.")
-
-            items.extend(data)
-            content_range = headers.get("Content-Range", "")
-            total = self._parse_total(content_range)
-
-            if len(data) < range_size:
-                break
-            if total is not None and len(items) >= total:
-                break
-            offset += range_size
-
-        return items
-
-    def get_item(self, itemtype: str, item_id: int) -> dict[str, Any]:
-        data = self._request(
-            "GET",
-            f"{itemtype}/{item_id}",
-            query={
-                "expand_dropdowns": "false",
-                "get_hateoas": "false",
-            },
-        )
-        if not isinstance(data, dict):
-            raise SystemExit(f"Resposta inesperada ao ler {itemtype}/{item_id} em {self.config.name}.")
-        return data
+    headers = { "Content-Type" : "application/json" }
+    if app_token:
+        headers["App-Token"] = app_token
+        
+    if session_token:
+        headers["Session-Token"] = session_token
+        
+    if extra_header:
+        headers.update(extra_header)
+        
+    body = json.dumps(payload).encode("utf-8") if payload is not None else None
     
-    def try_get_item(self, itemtype: str, item_id: int) -> tuple[int, dict[str, Any] | None]:
-        """Le um item por id; 403 (sem direito) e 404 (inexistente) voltam como status."""
-        try:
-            return 200, self.get_item(itemtype, item_id)
-        except SystemExit as exc:
-            cause = exc.__cause__
-            if isinstance(cause, urllib.error.HTTPError) and cause.code in (403, 404):
-                return cause.code, None
-            raise
-
-    def list_subitems(self, itemtype: str, item_id: int, subitemtype: str) -> list[dict[str, Any]]:
-        data = self._request(
-            "GET",
-            f"{itemtype}/{item_id}/{subitemtype}",
-            query={
-                "expand_dropdowns": "false",
-                "get_hateoas": "false",
-            },
-        )
-        if not isinstance(data, list):
-            raise SystemExit(
-                f"Resposta inesperada ao listar {subitemtype} de {itemtype}/{item_id} em {self.config.name}."
-            )
-        return data
-
-    def add_item(self, itemtype: str, payload: dict[str, Any]) -> dict[str, Any]:
-        data = self._request("POST", f"{itemtype}/", payload={"input": payload})
-        if not isinstance(data, dict):
-            raise SystemExit(f"Resposta inesperada ao criar {itemtype} em {self.config.name}.")
-        return data
-
-    def add_subitem(self, itemtype: str, item_id: int, subitemtype: str, payload: dict[str, Any]) -> dict[str, Any]:
-        data = self._request(
-            "POST",
-            f"{itemtype}/{item_id}/{subitemtype}",
-            payload={"input": payload},
-        )
-        if not isinstance(data, dict):
-            raise SystemExit(
-                f"Resposta inesperada ao criar {subitemtype} em {itemtype}/{item_id} em {self.config.name}."
-            )
-        return data
-
-    def update_item(self, itemtype: str, item_id: int, payload: dict[str, Any]) -> Any:
-        return self._request("PUT", f"{itemtype}/{item_id}", payload={"input": payload})
-
-    def _parse_total(self, content_range: str) -> int | None:
-        if "/" not in content_range:
-            return None
-        total = content_range.rsplit("/", 1)[-1].strip()
-        return int(total) if total.isdigit() else None
-
-    def _request(
-        self,
-        method: str,
-        endpoint: str,
-        query: dict[str, str] | None = None,
-        payload: dict[str, Any] | None = None,
-        extra_headers: dict[str, str] | None = None,
-    ) -> Any:
-        data, _ = self._request_with_headers(method, endpoint, query, payload, extra_headers)
-        return data
-
-    def _request_with_headers(
-        self,
-        method: str,
-        endpoint: str,
-        query: dict[str, str] | None = None,
-        payload: dict[str, Any] | None = None,
-        extra_headers: dict[str, str] | None = None,
-    ) -> tuple[Any, Any]:
-        url = f"{self.config.base_url}/{endpoint.lstrip('/')}"
-        if query:
-            url = f"{url}?{urllib.parse.urlencode(query)}"
-
-        headers = {"Content-Type": "application/json"}
-        if self.config.app_token:
-            headers["App-Token"] = self.config.app_token
-        if self.session_token:
-            headers["Session-Token"] = self.session_token
-        if extra_headers:
-            headers.update(extra_headers)
-
-        body = json.dumps(payload).encode("utf-8") if payload is not None else None
-        request = urllib.request.Request(url, data=body, method=method, headers=headers)
-
-        try:
-            with urllib.request.urlopen(request) as response:
-                raw = response.read().decode("utf-8").strip()
-                if not raw:
-                    return {}, response.headers
-                return json.loads(raw), response.headers
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace").strip()
-            raise SystemExit(
-                f"Erro HTTP {exc.code} em {self.config.name} [{method} {endpoint}]: {detail}"
-            ) from exc
-        except urllib.error.URLError as exc:
-            raise SystemExit(f"Erro de conexao em {self.config.name}: {exc}") from exc
-
-def get_config(prefix: str, label: str) -> GLPIConfig:
-    base_url = os.getenv(f"{prefix}_GLPI_URL", "").strip()
-    user_token = os.getenv(f"{prefix}_GLPI_USER_TOKEN", "").strip()
-    app_token = os.getenv(f"{prefix}_GLPI_APP_TOKEN", "").strip()
-
-    missing = [
-        name
-        for name, value in {
-            f"{prefix}_GLPI_URL": base_url,
-            f"{prefix}_GLPI_USER_TOKEN": user_token,
-        }.items()
-        if not value
-    ]
-    if missing:
-        raise SystemExit(f"Faltam variaveis obrigatorias para {label}: {', '.join(missing)}")
-
-    return GLPIConfig(
-        name=label,
-        base_url=normalize_base_url(base_url),
-        app_token=app_token,
-        user_token=user_token,
+    request = urllib.request.Request(
+        full_url,
+        data=body,
+        method=method,
+        headers=headers
     )
+    
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            raw = response.read().decode("utf-8").strip()
+            return (json.loads(raw) if raw else {}), response.headers
+            
+    except urllib.error.HTTPError as exc:
+        
+        raise RuntimeError(
+            f"Erro HTTP {exc.code} em {side} [{method} {endpoint}]"
+        ) from exc
+        
+    except urllib.error.URLError as exc:
+        
+        raise RuntimeError(
+            f"Erro de conexao em {side} : {exc}"
+        ) from exc
+    
+def init_session(side: str) -> str:
+    """Abre uma sessão no GLPI do lado informado e devolve o session_token.
+
+    O token do usuário vem do settings ({SIDE}_GLPI_USER_TOKEN).
+    """
+    
+    user_token = settings.SOURCE_GLPI_USER_TOKEN if side == "source" else settings.TARGET_GLPI_USER_TOKEN
+    if not user_token:
+        raise RuntimeError("User token nao informado. Preencha .env")
+    
+    data, _ = send_request(
+        side, 
+        "GET",
+        "initSession",
+        extra_header={"Authorization" : f"user_token {user_token}"}
+    )
+    
+    token = data.get("session_token") if isinstance(data, dict) else None
+    if not token:
+        raise RuntimeError("Nao foi possivel iniciar sessao")
+    
+    return token
+
+def kill_session(
+    side: str,
+    session_token: str | None
+) -> None:
+    
+    """Encerra a sessão no GLPI do lado informado. Uma falha ao encerrar não interrompe o script."""
+    
+    if not session_token:
+        return 
+    
+    try:
+        send_request(
+            side,
+            "GET",
+            "killSession",
+            session_token=session_token
+        )
+        
+    except Exception:
+        pass

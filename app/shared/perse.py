@@ -78,3 +78,14 @@ def parse_json(
         )
     
     return data
+
+def parse_total(
+    content_range: str
+) -> int | None:
+    
+    if "/" not in content_range:
+        return None
+    
+    total = content_range.rsplit("/", 1)[-1].strip()
+    
+    return int(total) if total.isdigit() else None
