@@ -72,29 +72,6 @@ def get_item(
         
         return data
     
-def try_get_item(
-    side: str,
-    session_token: str,
-    itemtype: str, 
-    item_id: int,
-) -> tuple[int, dict[str, Any] | None]:
-        """Le um item por id; 403 (sem direito) e 404 (inexistente) voltam como status."""
-        
-        try:
-            item = get_item(
-                side,
-                session_token,
-                itemtype,
-                item_id
-            )
-            
-        except Exception as exc:
-            raise RuntimeError(
-                f"Erro ao recuperar item {exc}"
-            ) from exc
-    
-        return 200, item
-    
 def list_subitems(
     side: str,
     session_token: str,
