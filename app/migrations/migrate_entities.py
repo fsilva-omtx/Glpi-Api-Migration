@@ -1,185 +1,215 @@
-#!/usr/bin/env python3
 import argparse
 import json
-import os
-from typing import Any
 
-DEFAULT_ITEMTYPE = "Entity"
-DEFAULT_FIELDS = [
-    "name",
-    "comment",
-    "is_recursive",
-]
+from app.config import settings
+from app.glpi.loader import list_items
+from app.glpi.client import (
+    init_session, 
+    kill_session
+)
+from app.glpi.write import (
+    add_item, 
+    update_item
+)
+from app.serializer.entity_sanitize_payload import sanatize_payload
+from app.shared.migrates_use import (
+    ROOT_ENTITY_ID,
+    DEFAULT_ITEMTYPE,
+    DEFAULT_FIELDS,
+    compute_changes_entities,
+    detect_target_root_id,
+    labels,
+    sort_entities,
+)
+from app.shared.normalize import as_int
+from app.shared.perse import parse_csv
 
-def entity_label(item: dict[str, Any]) -> str:
-    return item.get("completename") or item.get("name") or f"id={item.get('id')}"
+def inspect_side(
+    side: str, 
+    itemtype: str, 
+    range_size: int, 
+    sample_limit: int
+) -> None:
+    """Lista as entidades de um lado e mostra uma amostra."""
+    
+    session_token = init_session(side)
+    
+    try:
+        items = list_items(
+            side, 
+            session_token, 
+            itemtype, 
+            range_size=range_size
+        )
+        
+    finally:
+        kill_session(
+            side, 
+            session_token
+        )
 
-def compute_changes(source_payload: dict[str, Any], target_item: dict[str, Any]) -> dict[str, Any]:
-    changes: dict[str, Any] = {}
-    for key, value in source_payload.items():
-        if key == "entities_id":
-            continue
-        if target_item.get(key) != value:
-            changes[key] = value
-    return changes
-
-# def get_env_int(name: str) -> int | None:
-#     raw = os.getenv(name, "").strip()
-#     return as_int(raw) if raw else None
-
-
-# def detect_target_root_id(target_items: list[dict[str, Any]]) -> int | None:
-#     explicit_root = get_env_int("TARGET_ENTITY_ROOT_ID")
-#     if explicit_root is not None:
-#         return explicit_root
-
-#     roots = [
-#         item
-#         for item in target_items
-#         if as_int(item.get("level")) == 0 or as_int(item.get("entities_id")) in {None, 0}
-#     ]
-#     if len(roots) == 1:
-#         return as_int(roots[0].get("id"))
-#     return None
-
-
-# def inspect_side(label: str, itemtype: str, range_size: int, sample_limit: int) -> None:
-#     with GLPIClient(get_config(label.upper(), label)) as client:
-#         items = client.list_items(itemtype, range_size=range_size)
-#         print(f"[{label}] {itemtype}: {len(items)} item(s)")
-
-#         for item in items[:sample_limit]:
-#             print(
-#                 "  - "
-#                 f"id={item.get('id')} "
-#                 f"parent={item.get('entities_id')} "
-#                 f"level={item.get('level')} "
-#                 f"name={entity_label(item)}"
-#             )
-
-
-# def sort_entities(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-#     return sorted(
-#         items,
-#         key=lambda item: (
-#             as_int(item.get("level")) if as_int(item.get("level")) is not None else 999999,
-#             entity_label(item).lower(),
-#         ),
-#     )
+    print(f"[{side}] {itemtype}: {len(items)} item(s)")
+    for item in items[:sample_limit]:
+        print(
+            "  - "
+            f"id={item.get('id')} "
+            f"parent={item.get('entities_id')} "
+            f"level={item.get('level')} "
+            f"name={labels(item)}"
+        )
 
 
-# def migrate(args: argparse.Namespace) -> int:
-#     fields = parse_csv(args.fields, DEFAULT_FIELDS)
+def migrate(args: argparse.Namespace) -> int:
+    """Migra as entidades da origem para o destino, preservando a hierarquia."""
+    
+    fields = parse_csv(
+        args.fields, 
+        DEFAULT_FIELDS
+    )
 
-#     with GLPIClient(get_config("SOURCE", "source")) as source, GLPIClient(
-#         get_config("TARGET", "target")
-#     ) as target:
-#         source_items = sort_entities(source.list_items(args.itemtype, range_size=args.range_size))
-#         target_items = target.list_items(args.itemtype, range_size=args.range_size)
+    source_token = init_session("source")
+    target_token = None
+    
+    try:
+        
+        target_token = init_session("target")
 
-#         target_root_id = detect_target_root_id(target_items)
-#         if target_root_id is None:
-#             raise SystemExit(
-#                 "Nao foi possivel determinar TARGET_ENTITY_ROOT_ID automaticamente. "
-#                 "Defina TARGET_ENTITY_ROOT_ID no arquivo .env."
-#             )
+        source_items = sort_entities(
+            list_items(
+                "source", 
+                source_token, 
+                args.itemtype, 
+                range_size=args.range_size
+            )
+        )
+        
+        target_items = list_items(
+            "target", 
+            target_token, 
+            args.itemtype, 
+            range_size=args.range_size
+        )
 
-#         target_by_parent_and_name = {
-#             (as_int(item.get("entities_id")), str(item.get("name")).strip().lower()): item
-#             for item in target_items
-#         }
-#         source_to_target_ids: dict[int, int] = {}
+        target_root_id = detect_target_root_id(target_items, as_int(settings.TARGET_ENTITY_ROOT_ID))
+        if target_root_id is None:
+            raise RuntimeError(
+                "Nao foi possivel determinar a raiz do destino. "
+                "Defina TARGET_ENTITY_ROOT_ID no arquivo .env."
+            )
 
-#         created = 0
-#         updated = 0
-#         skipped = 0
+        target_by_parent_and_name = {
+            (as_int(item.get("entities_id")), str(item.get("name") or "").strip().lower()): item
+            for item in target_items
+        }
+        
+        source_to_target_ids: dict[int, int] = {}
 
-#         print(f"Itemtype: {args.itemtype}")
-#         print(f"Origem: {len(source_items)} item(s)")
-#         print(f"Destino: {len(target_items)} item(s)")
-#         print(f"Campos migrados: {', '.join(fields)}")
-#         print(f"TARGET_ENTITY_ROOT_ID: {target_root_id}")
-#         print("Modo: execucao" if args.execute else "Modo: dry-run")
+        created = 0
+        updated = 0
+        skipped = 0
 
-#         for item in source_items:
-#             source_id = as_int(item.get("id"))
-#             source_parent_id = as_int(item.get("entities_id"))
-#             level = as_int(item.get("level"))
-#             name = str(item.get("name") or "").strip()
-#             label = entity_label(item)
+        print(f"Itemtype: {args.itemtype}")
+        print(f"Origem: {len(source_items)} item(s)")
+        print(f"Destino: {len(target_items)} item(s)")
+        print(f"Campos migrados: {', '.join(fields)}")
+        print(f"TARGET_ENTITY_ROOT_ID: {target_root_id}")
+        print("Modo: execucao" if args.execute else "Modo: dry-run")
 
-#             if source_id is None or not name:
-#                 print(f"SKIP   {label}: id ou name invalido")
-#                 skipped += 1
-#                 continue
+        for item in source_items:
+            
+            source_id = as_int(item.get("id"))
+            source_parent_id = as_int(item.get("entities_id"))
+            name = str(item.get("name") or "").strip()
+            label = label(item)
 
-#             if level == 0 and args.skip_root:
-#                 source_to_target_ids[source_id] = target_root_id
-#                 print(f"SKIP   {label}: raiz mapeada para target id={target_root_id}")
-#                 skipped += 1
-#                 continue
+            if source_id is None or not name:
+                print(f"SKIP   {label}: id ou name invalido")
+                skipped += 1
+                continue
 
-#             if source_parent_id in source_to_target_ids:
-#                 target_parent_id = source_to_target_ids[source_parent_id]
-#             elif source_parent_id in {None, 0}:
-#                 target_parent_id = target_root_id
-#             else:
-#                 print(f"SKIP   {label}: pai source id={source_parent_id} ainda nao mapeado")
-#                 skipped += 1
-#                 continue
+            if args.skip_root and source_id == ROOT_ENTITY_ID:
+                source_to_target_ids[source_id] = target_root_id
+                print(f"SKIP   {label}: raiz mapeada para target id={target_root_id}")
+                skipped += 1
+                continue
 
-#             match_key = (target_parent_id, name.lower())
-#             target_item = target_by_parent_and_name.get(match_key)
-#             payload = sanitize_payload(item, fields, target_parent_id)
+            if source_parent_id in source_to_target_ids:
+                target_parent_id = source_to_target_ids[source_parent_id]
+                
+            elif source_parent_id in {None, ROOT_ENTITY_ID}:
+                target_parent_id = target_root_id
+                
+            else:
+                print(f"SKIP   {label}: pai source id={source_parent_id} ainda nao mapeado")
+                skipped += 1
+                continue
 
-#             if target_item:
-#                 source_to_target_ids[source_id] = int(target_item["id"])
+            match_key = (target_parent_id, name.lower())
+            target_item = target_by_parent_and_name.get(match_key)
+            payload = sanatize_payload(item, fields, target_parent_id)
 
-#                 if not args.update_existing:
-#                     print(f"SKIP   {label}: ja existe no destino")
-#                     skipped += 1
-#                     continue
+            if target_item:
+                
+                target_id = int(target_item["id"])
+                source_to_target_ids[source_id] = target_id
 
-#                 changes = compute_changes(payload, target_item)
-#                 if not changes:
-#                     print(f"SKIP   {label}: sem diferencas")
-#                     skipped += 1
-#                     continue
+                if not args.update_existing:
+                    print(f"SKIP   {label}: ja existe no destino")
+                    skipped += 1
+                    continue
 
-#                 if args.execute:
-#                     target.update_item(args.itemtype, int(target_item["id"]), changes)
-#                 print(f"UPDATE {label}: {json.dumps(changes, ensure_ascii=False)}")
-#                 updated += 1
-#                 continue
+                changes = compute_changes_entities(
+                    payload, 
+                    target_item
+                )
+                
+                if not changes:
+                    print(f"SKIP   {label}: sem diferencas")
+                    skipped += 1
+                    continue
 
-#             if args.execute:
-#                 result = target.add_item(args.itemtype, payload)
-#                 new_id = as_int(result.get("id"))
-#                 if new_id is not None:
-#                     source_to_target_ids[source_id] = new_id
-#                     target_by_parent_and_name[match_key] = {"id": new_id, **payload}
-#                 print(f"CREATE {label}: novo id={result.get('id')}")
-#             else:
-#                 print(f"CREATE {label}: {json.dumps(payload, ensure_ascii=False)}")
-#                 source_to_target_ids[source_id] = -source_id
-#                 target_by_parent_and_name[match_key] = {"id": -source_id, **payload}
+                if args.execute:
+                    update_item(
+                        target_token, 
+                        args.itemtype, 
+                        target_id, 
+                        changes
+                    )
 
-#             created += 1
+                print(f"UPDATE {label}: {json.dumps(changes, ensure_ascii=False)}")
+                
+                updated += 1
+                
+                continue
 
-#         print(f"Resumo -> created={created} updated={updated} skipped={skipped}")
-#         return 0
+            if args.execute:
+                result = add_item(target_token, args.itemtype, payload)
+                new_id = as_int(result.get("id"))
+                print(f"CREATE {label}: novo id={result.get('id')}")
+                
+            else:
+                # Id provisório do dry-run: negativo e único (o id 0 da raiz vira -1).
+                new_id = -(source_id + 1)
+                print(f"CREATE {label}: {json.dumps(payload, ensure_ascii=False)}")
+
+            if new_id is not None:
+                source_to_target_ids[source_id] = new_id
+                target_by_parent_and_name[match_key] = {"id": new_id, **payload}
+            created += 1
+
+        print(f"Resumo -> created={created} updated={updated} skipped={skipped}")
+        
+    finally:
+        kill_session("target", target_token)
+        kill_session("source", source_token)
+
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Migra entidades entre dois GLPIs via API, preservando a hierarquia."
     )
-    parser.add_argument(
-        "--env-file",
-        default=".env",
-        help="Arquivo com credenciais de API. Padrao: .env",
-    )
-
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     inspect_parser = subparsers.add_parser("inspect", help="Inspeciona as entidades nas APIs.")
@@ -199,34 +229,49 @@ def build_parser() -> argparse.ArgumentParser:
     migrate_parser.add_argument("--update-existing", action="store_true")
     migrate_parser.add_argument(
         "--skip-root",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=True,
-        help="Nao tenta recriar a entidade raiz da origem. Padrao: ativo.",
+        help="Mapeia a raiz da origem para a raiz do destino em vez de recria-la. "
+        "Use --no-skip-root para recriar a raiz como entidade filha.",
     )
     migrate_parser.add_argument("--execute", action="store_true")
 
     return parser
 
 
-# def main() -> int:
-#     parser = build_parser()
-#     args = parser.parse_args()
-#     load_env_file(".env")
-#     load_env_file(args.env_file)
-
-#     if args.command == "inspect":
-#         if args.side in {"source", "both"}:
-#             inspect_side("source", args.itemtype, args.range_size, args.sample_limit)
-#         if args.side in {"target", "both"}:
-#             inspect_side("target", args.itemtype, args.range_size, args.sample_limit)
-#         return 0
-
-#     if args.command == "migrate":
-#         return migrate(args)
-
-#     parser.print_help()
-#     return 1
+def main() -> int:
+    parser = build_parser()
+    args = parser.parse_args()
 
 
-# if __name__ == "__main__":
-#     raise SystemExit(main())
+    if args.command == "inspect":
+        
+        if args.side in {"source", "both"}:
+            inspect_side(
+                "source", 
+                args.itemtype, 
+                args.range_size, 
+                args.sample_limit
+            )
+            
+        if args.side in {"target", "both"}:
+            inspect_side(
+                "target", 
+                args.itemtype, 
+                args.range_size, 
+                args.sample_limit
+            )
+            
+        return 0
+
+    if args.command == "migrate":
+        exit_code = migrate(args)
+        return exit_code
+
+    parser.print_help()
+    return 1
+
+
+if __name__ == "__main__":
+    exit_code = main()
+    raise SystemExit(exit_code)
