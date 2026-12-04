@@ -5,8 +5,6 @@ import os
 import time
 import uuid
 
-from urllib.error import HTTPError
-
 from typing import Any
 
 from app.config import settings
@@ -15,16 +13,16 @@ from app.shared.migrates_use import (
     build_key,
     compute_change_service_level,
     ALL_FIELDS,
-    DEFAULT_FIELDS,
+    SLA_DEFAULT_FIELDS as DEFAULT_FIELDS,
     DEFAULT_MATCH_FIELDS,
-    DEFAULT_ITEMTYPE,
+    SLA_DEFAULT_ITEMTYPE as DEFAULT_ITEMTYPE,
     SELF_REFERENCE_FIELDS,
     PENDENTE,
     LINK_TYPES,
     SMALLINT
 )
 
-from app.shared.perse import (
+from app.shared.parse import (
     parse_json,
     parse_csv,
 )
@@ -171,13 +169,15 @@ def migrate(
         print("Modo: execucao" if args.execute else "Modo: dry-run")
 
         for item in source_items:
+            
             source_id = int(item["id"])
             name = item.get("name") or item.get("completename") or f"id={source_id}"
+            
             payload = sanatize_payload(
                 item, 
                 fields, 
                 field_maps, 
-                []
+                self_refs
             )
 
             if not payload:
@@ -333,15 +333,14 @@ def sweep_by_id(
 
         try:
             item = get_item(side, session_token, itemtype, item_id)
-        except RuntimeError as exc:
-            # O cliente preserva o HTTPError original como causa da exceção.
-            cause = exc.__cause__
-            if not isinstance(cause, HTTPError) or cause.code not in misses:
-                raise
-
-            misses[cause.code] += 1
+            
+        except (PermissionError, LookupError) as exc:
+        
+            misses[403 if isinstance(exc, PermissionError) else 404] += 1
+        
             if item_id - last_hit >= args.task_stop_after:
                 break
+        
         else:
             items.append(item)
             last_hit = item_id

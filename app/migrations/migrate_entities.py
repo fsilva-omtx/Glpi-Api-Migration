@@ -14,15 +14,15 @@ from app.glpi.write import (
 from app.serializer.entity_sanitize_payload import sanatize_payload
 from app.shared.migrates_use import (
     ROOT_ENTITY_ID,
-    DEFAULT_ITEMTYPE,
-    DEFAULT_FIELDS,
+    ENTITY_DEFAULT_ITEMTYPE as DEFAULT_ITEMTYPE,
+    ENTITY_DEFAULT_FIELDS as DEFAULT_FIELDS,
     compute_changes_entities,
     detect_target_root_id,
     labels,
     sort_entities,
 )
 from app.shared.normalize import as_int
-from app.shared.perse import parse_csv
+from app.shared.parse import parse_csv
 
 def inspect_side(
     side: str, 
@@ -120,7 +120,7 @@ def migrate(args: argparse.Namespace) -> int:
             source_id = as_int(item.get("id"))
             source_parent_id = as_int(item.get("entities_id"))
             name = str(item.get("name") or "").strip()
-            label = label(item)
+            label = labels(item)
 
             if source_id is None or not name:
                 print(f"SKIP   {label}: id ou name invalido")

@@ -29,7 +29,7 @@ def parse_csv(
         return list(default)
 
     return[
-        item.strip() for item in value.strip(",") if item.strip()
+        item.strip() for item in value.split(",") if item.strip()
     ] 
     
 def parse_json(
@@ -60,23 +60,19 @@ def parse_json(
     """
     
     raw = name
-    
+
     if not raw:
         return {}
-    
-    try:    
+
+    try:
         data = json.loads(raw)
         
     except json.JSONDecodeError as exc:
-        raise SystemError(
-            f"Variavel {name} contem json invalido: {exc}"
-        )
-    
+        raise ValueError(f"JSON invalido: {exc}") from exc
+
     if not isinstance(data, dict):
-        raise SystemError(
-            f"Variavel {name} contem json invalido: {exc}"
-        )
-    
+        raise ValueError("O JSON precisa ser um objeto ({...}).")
+
     return data
 
 def parse_total(

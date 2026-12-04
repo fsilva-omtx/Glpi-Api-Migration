@@ -1,6 +1,6 @@
 from typing import Any
 
-from app.shared.perse import parse_total
+from app.shared.parse import parse_total
 from app.glpi.client import send_request
 
 def list_items(

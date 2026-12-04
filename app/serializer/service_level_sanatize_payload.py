@@ -35,6 +35,4 @@ def sanatize_payload(
         if is_calar(value):
             payload[field] = value
         
-    return
-
-    
+    return payload

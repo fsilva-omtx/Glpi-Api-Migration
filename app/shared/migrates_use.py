@@ -22,9 +22,9 @@ def labels(
 
 ROOT_ENTITY_ID = 0
 
-DEFAULT_ITEMTYPE = "Entity"
+ENTITY_DEFAULT_ITEMTYPE = "Entity"
 
-DEFAULT_FIELDS = [
+ENTITY_DEFAULT_FIELDS = [
     "name",
     "comment",
     "is_recursive",
@@ -62,36 +62,33 @@ def detect_target_root_id(
     if configured_root_id is not None:
         return configured_root_id
     
-    has_root = any(as_int(
-        item.get("id") == ROOT_ENTITY_ID for item in target_items
-    ))
+    has_root = any(as_int(item.get("id")) == ROOT_ENTITY_ID for item in target_items)
     
     root_id = ROOT_ENTITY_ID if has_root else None
 
     return root_id
 
 def sort_entities(
-    item: list[dict[str, Any]],
+    items: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Ordena por nível (pais antes dos filhos) e depois pelo rótulo."""
+
+    def sort_key(
+        item: dict[str, Any]
+    ) -> tuple[int, str]:
     
-    def sort_key() -> tuple[int, str]:
-        
-        level = as_int(
-            item.get("level") 
-        )
-        
+        level = as_int(item.get("level"))
+    
         return (level if level is not None else 999999, labels(item).lower())
-    
-    ordered = sorted(item, key=sort_key)
-    
+
+    ordered = sorted(items, key=sort_key)
     return ordered
 
 # ----- MAIL RECEIVER RULES -----
 
 RULE_ITEMTYPE = "Rule"
 
-RULE_SUBTYPE = "RuleMailCollector"
+MAIL_RULE_SUBTYPE = "RuleMailCollector"
 
 CRITERIA_ITEMTYPE = "RuleCriteria"
 
@@ -144,9 +141,9 @@ def is_mail_receiver_rule(
 
 # ----- SERVICE LEVELS -----
 
-DEFAULT_ITEMTYPE = "SLA"
+SLA_DEFAULT_ITEMTYPE = "SLA"
 
-DEFAULT_FIELDS = [
+SLA_DEFAULT_FIELDS = [
     "name",
     "entities_id",
     "is_recursive",
@@ -169,6 +166,7 @@ SELF_REFERENCE_FIELDS = {
 PENDENTE = -1
 
 LINK_TYPES = {0, 1, 2, 3}
+
 SMALLINT = 32767
 
 def build_key(
@@ -197,3 +195,56 @@ def compute_change_service_level(
             changes[key] = value
             
     return changes
+
+# ----- TICKET BUSINESS -----
+
+TICKET_RULE_SUBTYPE = "RuleTicket"
+
+def is_ticket_business_rule(
+    rule: dict[str, Any], 
+    subtype: str
+) -> bool:
+    value = str(rule.get("sub_type") or "").strip().lower()
+    return value == subtype.strip().lower()
+
+# ----- TICKET -----
+
+DEFAULT_LIMIT = 50
+
+TICKET_READALL = 1024 
+
+MAP_ALIASES = {
+    "users_id_recipient": "users_id",
+    "slas_id_ttr": "slas_id",
+    "slas_id_tto": "slas_id",
+    "olas_id_ttr": "olas_id",
+    "olas_id_tto": "olas_id",
+    "slalevels_id_ttr": "slalevels_id",
+    "olalevels_id_ttr": "olalevels_id",
+}
+
+EXCLUDED_FIELDS = {
+    "id", 
+    "links", 
+    "date_mod", 
+    "users_id_lastupdater"
+}
+
+# Ticket_User.type e Group_Ticket.type -> chave de _actors (CommonITILActor).
+ACTOR_TYPES = {
+    1: "requester", 
+    2: "assign", 
+    3: "observer"
+}
+
+# Na criacao: sem e-mail, sem regra de negocio e sem trocar quem abriu o ticket.
+CREATE_FLAGS = {
+    "_disablenotif": True, 
+    "_skip_rules": True, 
+    "_skip_auto_assign": True
+}
+
+UPDATE_FLAGS = {
+    "_disablenotif": True, 
+    "_skip_rules": True
+}

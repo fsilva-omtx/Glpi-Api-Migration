@@ -1,240 +1,374 @@
 # #!/usr/bin/env python3
-# import argparse
-# import json
-# from typing import Any
 
-# from GLPI.app.glpi.client import (
-#     GLPIClient,
-#     get_config,
-# )
+import argparse
+import json
+from typing import Any
 
+from app.config import settings
 
-# RULE_ITEMTYPE = "Rule"
-# RULE_SUBTYPE = "RuleTicket"
-# CRITERIA_ITEMTYPE = "RuleCriteria"
-# ACTION_ITEMTYPE = "RuleAction"
+from app.glpi.client import (
+    init_session,
+    kill_session
+)
 
-# RULE_EXCLUDED_FIELDS = {
-#     "id",
-#     "links",
-#     "date_mod",
-#     "date_creation",
-#     "sub_type",
-# }
-# CHILD_EXCLUDED_FIELDS = {
-#     "id",
-#     "links",
-#     "date_mod",
-#     "date_creation",
-#     "rules_id",
-# }
+from app.glpi.loader import (
+    get_item,
+    list_items,
+    list_subitems,
+)
 
-# DEFAULT_RULE_FIELDS = [
-#     "name",
-#     "match",
-#     "is_active",
-#     "is_recursive",
-#     "comment",
-#     "condition",
-#     "entities_id",
-#     "ranking",
-# ]
-# DEFAULT_CHILD_FIELDS = [
-#     "criteria",
-#     "condition",
-#     "pattern",
-#     "field",
-#     "action_type",
-#     "value",
-# ]
+from app.glpi.write import (
+    add_item,
+    add_subitem,
+)
 
+from app.serializer.ticket_business_sanatize_payload import (
+    sanitize_payload
+)
 
-# def label(item: dict[str, Any]) -> str:
-#     return item.get("name") or f"id={item.get('id')}"
+from app.shared.parse import (
+    parse_json
+)
 
+from app.shared.migrates_use import (
+    labels,
+    is_ticket_business_rule,
+    ACTION_ITEMTYPE,
+    CRITERIA_ITEMTYPE,
+    RULE_ITEMTYPE,
+    CHILD_EXCLUDED_FIELDS,
+    DEFAULT_CHILD_FIELDS,
+    DEFAULT_RULE_FIELDS,
+    RULE_EXCLUDED_FIELDS,
+)
 
-# # def sanitize_payload(
-# #     item: dict[str, Any],
-# #     fields: list[str],
-# #     excluded: set[str],
-# #     field_maps: dict[str, dict[str, Any]],
-# # ) -> dict[str, Any]:
-# #     payload: dict[str, Any] = {}
-# #     for field in fields:
-# #         if field in excluded or field not in item:
-# #             continue
-# #         value = item[field]
-# #         mapping = field_maps.get(field, {})
-# #         if mapping and value is not None and str(value) in mapping:
-# #             value = mapping[str(value)]
-# #         if is_scalar(value):
-# #             payload[field] = value
-# #     return payload
+def fetch_rule_bundle(
+    side: str,
+    session_token: str,
+    rule: dict[str, Any],
+) -> dict[str, Any]:
+    
+    rule_id = int(rule["id"])
 
+    rule = get_item(
+        side,
+        session_token,
+        RULE_ITEMTYPE,
+        rule_id,
+    )
+    
+    criteria = list_subitems(
+        side,
+        session_token,
+        RULE_ITEMTYPE,
+        rule_id,
+        CRITERIA_ITEMTYPE,
+    )
+    
+    actions = list_subitems(
+        side,
+        session_token,
+        RULE_ITEMTYPE,
+        rule_id,
+        ACTION_ITEMTYPE
+    )
 
-# def fetch_rule_bundle(client: GLPIClient, rule: dict[str, Any]) -> dict[str, Any]:
-#     rule_id = int(rule["id"])
-#     criteria = client.list_subitems(RULE_ITEMTYPE, rule_id, CRITERIA_ITEMTYPE)
-#     actions = client.list_subitems(RULE_ITEMTYPE, rule_id, ACTION_ITEMTYPE)
-#     return {
-#         "rule": client.get_item(RULE_ITEMTYPE, rule_id),
-#         "criteria": criteria,
-#         "actions": actions,
-#     }
+    return {
+        "rule": rule,
+        "criteria": criteria,
+        "actions": actions,
+    }
 
+def list_ticket_business_rules(
+    side: str,
+    session_token: str,
+    subtype: str,
+) -> list[dict[str, Any]]:
+    
+    rules = list_items(
+        side, 
+        session_token, 
+        RULE_ITEMTYPE
+    )
+    
+    return [
+        rule for rule in rules if is_ticket_business_rule(rule, subtype)
+    ]
 
-# def is_ticket_business_rule(rule: dict[str, Any], subtype: str) -> bool:
-#     value = str(rule.get("sub_type") or "").strip().lower()
-#     return value == subtype.strip().lower()
+def inspect_side(
+    side: str, 
+    sample_limit: int, 
+    subtype: str
+) -> None:
 
+    session_token = init_session(side)
 
-# def list_ticket_business_rules(client: GLPIClient, subtype: str) -> list[dict[str, Any]]:
-#     rules = client.list_items(RULE_ITEMTYPE)
-#     return [rule for rule in rules if is_ticket_business_rule(rule, subtype)]
+    try:
+        
+        rules = list_ticket_business_rules(
+            side, 
+            session_token, 
+            subtype
+        )
+        
+        print(f"[{side}] {RULE_ITEMTYPE} sub_type={subtype}: {len(rules)} item(s)")
 
+        for rule in rules[:sample_limit]:
+         
+            print(f"  - id={rule.get('id')} name={labels(rule)}")
 
-# def inspect_side(label_name: str, sample_limit: int, subtype: str) -> None:
-#     with GLPIClient(get_config(label_name.upper(), label_name)) as client:
-#         rules = list_ticket_business_rules(client, subtype)
-#         print(f"[{label_name}] {RULE_ITEMTYPE} sub_type={subtype}: {len(rules)} item(s)")
-#         for rule in rules[:sample_limit]:
-#             print(f"  - id={rule.get('id')} name={label(rule)}")
-#             try:
-#                 bundle = fetch_rule_bundle(client, rule)
-#                 print(
-#                     f"    criterias={len(bundle['criteria'])} actions={len(bundle['actions'])}"
-#                 )
-#             except SystemExit as exc:
-#                 print(f"    erro ao ler subitens: {exc}")
+            try:
+                
+                bundle = fetch_rule_bundle(
+                    side, 
+                    session_token, 
+                    rule
+                )
+    
+            except (PermissionError, LookupError, RuntimeError) as exc:
+                print(f"    erro ao ler detalhes da regra: {exc}")
+                continue
 
+            print(f"    criteria={len(bundle['criteria'])} actions={len(bundle['actions'])}")
+    
+    finally:
+        kill_session(
+            side, 
+            session_token
+        )
 
-# # def migrate(args: argparse.Namespace) -> int:
-# #     rule_maps = parse_json_env("GLPI_RULE_FIELD_MAPS")
-# #     child_maps = parse_json_env("GLPI_RULE_CHILD_FIELD_MAPS")
+def migrate(args: argparse.Namespace) -> int:
+    
+    rule_maps = parse_json(settings.GLPI_RULE_FIELD_MAPS.strip())
+    child_maps = parse_json(settings.GLPI_RULE_CHILD_FIELD_MAPS.strip())
 
-# #     with GLPIClient(get_config("SOURCE", "source")) as source, GLPIClient(
-# #         get_config("TARGET", "target")
-# #     ) as target:
-# #         source_rules = list_ticket_business_rules(source, args.rule_subtype)
-# #         target_rules = list_ticket_business_rules(target, args.rule_subtype)
-# #         target_by_name = {str(rule.get("name")).strip().lower(): rule for rule in target_rules}
+    created = skipped = errors = 0
+    
+    source_token = init_session("source")
+    target_token = None
 
-# #         created = 0
-# #         skipped = 0
-# #         errors = 0
+    try:
+    
+        target_token = init_session("target")
 
-# #         print(f"Origem: {len(source_rules)} regra(s)")
-# #         print(f"Destino: {len(target_rules)} regra(s)")
-# #         print("Modo: execucao" if args.execute else "Modo: dry-run")
+        source_rules = list_ticket_business_rules(
+            "source", 
+            source_token, 
+            args.rule_subtype
+        )
+        
+        target_rules = list_ticket_business_rules(
+            "target", 
+            target_token, 
+            args.rule_subtype
+        )
+        
+        target_names = {
+            str(rule.get("name") or "").strip().lower() for rule in target_rules
+        }
 
-# #         for source_rule in source_rules:
-# #             rule_name = label(source_rule)
-# #             match_key = str(source_rule.get("name")).strip().lower()
+        print(f"Origem: {len(source_rules)} regra(s)")
+        print(f"Destino: {len(target_rules)} regra(s)")
+        print("Modo: execucao" if args.execute else "Modo: dry-run")
 
-# #             if match_key in target_by_name and not args.recreate_existing:
-# #                 print(f"SKIP   {rule_name}: ja existe no destino")
-# #                 skipped += 1
-# #                 continue
+        for source_rule in source_rules:
+        
+            rule_name = labels(source_rule)
+            match_key = str(source_rule.get("name") or "").strip().lower()
 
-# #             try:
-# #                 bundle = fetch_rule_bundle(source, source_rule)
-# #                 rule_payload = sanitize_payload(
-# #                     bundle["rule"],
-# #                     DEFAULT_RULE_FIELDS,
-# #                     RULE_EXCLUDED_FIELDS,
-# #                     rule_maps,
-# #                 )
-# #                 rule_payload["sub_type"] = args.rule_subtype
-# #                 criteria_payloads = [
-# #                     sanitize_payload(item, DEFAULT_CHILD_FIELDS, CHILD_EXCLUDED_FIELDS, child_maps)
-# #                     for item in bundle["criteria"]
-# #                 ]
-# #                 action_payloads = [
-# #                     sanitize_payload(item, DEFAULT_CHILD_FIELDS, CHILD_EXCLUDED_FIELDS, child_maps)
-# #                     for item in bundle["actions"]
-# #                 ]
+            if match_key in target_names and not args.recreate_existing:
+                print(f"SKIP   {rule_name}: ja existe no destino")
+                skipped += 1
+                continue
 
-# #                 if not args.execute:
-# #                     print(
-# #                         f"CREATE {rule_name}: "
-# #                         f"rule={json.dumps(rule_payload, ensure_ascii=False)} "
-# #                         f"criteria={len(criteria_payloads)} actions={len(action_payloads)}"
-# #                     )
-# #                     created += 1
-# #                     continue
+            new_rule_id = None
+        
+            try:
+                bundle = fetch_rule_bundle(
+                    "source", 
+                    source_token, 
+                    source_rule
+                )
 
-# #                 result = target.add_item(RULE_ITEMTYPE, rule_payload)
-# #                 new_rule_id = int(result["id"])
+                rule_payload = sanitize_payload(
+                    bundle["rule"], 
+                    DEFAULT_RULE_FIELDS, 
+                    RULE_EXCLUDED_FIELDS, 
+                    rule_maps
+                )
+                
+                rule_payload["sub_type"] = args.rule_subtype
 
-# #                 for payload in criteria_payloads:
-# #                     if payload:
-# #                         target.add_subitem(RULE_ITEMTYPE, new_rule_id, CRITERIA_ITEMTYPE, payload)
+                children = []
+                
+                for key, itemtype in (("criteria", CRITERIA_ITEMTYPE), ("actions", ACTION_ITEMTYPE)):
+                    
+                    for item in bundle[key]:
+                        
+                        payload = sanitize_payload(
+                            item, 
+                            DEFAULT_CHILD_FIELDS, 
+                            CHILD_EXCLUDED_FIELDS, 
+                            child_maps
+                        )
+                        
+                        if payload:
+                            children.append((itemtype, payload))
 
-# #                 for payload in action_payloads:
-# #                     if payload:
-# #                         target.add_subitem(RULE_ITEMTYPE, new_rule_id, ACTION_ITEMTYPE, payload)
+                if args.execute:
+                    result = add_item(
+                        target_token, 
+                        RULE_ITEMTYPE, 
+                        rule_payload
+                    )
+                    
+                    new_rule_id = int(result["id"])
+                    
+                    target_names.add(match_key)
 
-# #                 print(
-# #                     f"CREATE {rule_name}: novo id={new_rule_id}, "
-# #                     f"criteria={len(criteria_payloads)}, actions={len(action_payloads)}"
-# #                 )
-# #                 created += 1
-# #             except Exception as exc:
-# #                 print(f"ERROR  {rule_name}: {exc}")
-# #                 errors += 1
+                    for itemtype, payload in children:
+                        add_subitem(
+                            target_token, 
+                            RULE_ITEMTYPE, 
+                            new_rule_id, 
+                            itemtype, 
+                            payload
+                        )
 
-# #         print(f"Resumo -> created={created} skipped={skipped} errors={errors}")
-# #         return 1 if errors else 0
+                    detail = f"novo id={new_rule_id}"
+                
+                else:
+                    detail = f"rule={json.dumps(rule_payload, ensure_ascii=False)}"
+                    target_names.add(match_key)
 
+                criteria_count = sum(
+                    itemtype == CRITERIA_ITEMTYPE for itemtype, _ in children
+                )
+                
+                print(
+                    f"CREATE {rule_name}: {detail} "
+                    f"criteria={criteria_count} actions={len(children) - criteria_count}"
+                )
+                
+                created += 1
 
-# def build_parser() -> argparse.ArgumentParser:
-#     parser = argparse.ArgumentParser(
-#         description="Migra business rules for tickets entre dois GLPIs."
-#     )
-#     parser.add_argument(
-#         "--env-file",
-#         default=".env",
-#         help="Arquivo com credenciais de API. Padrao: .env",
-#     )
+            except Exception as exc:
+                
+                if new_rule_id is None:
+                    print(f"ERROR  {rule_name}: {exc}")
+                
+                else:
+                    print(
+                        f"ERROR  {rule_name}: regra criada no destino com id={new_rule_id}, "
+                        f"mas a gravacao dos criterios e acoes ficou incompleta: {exc}"
+                    )
+                
+                errors += 1
 
-#     subparsers = parser.add_subparsers(dest="command", required=True)
+        print(f"Resumo -> created={created} skipped={skipped} errors={errors}")
+        
+        return 1 if errors else 0
 
-#     inspect_parser = subparsers.add_parser("inspect", help="Inspeciona as regras nas APIs.")
-#     inspect_parser.add_argument(
-#         "--side",
-#         choices=["source", "target", "both"],
-#         default="both",
-#     )
-#     inspect_parser.add_argument("--sample-limit", type=int, default=5)
-#     inspect_parser.add_argument("--rule-subtype", default=RULE_SUBTYPE)
+    finally:
+        kill_session(
+            "target", 
+            target_token
+        )
+        
+        kill_session(
+            "source", 
+            source_token
+        )
 
-#     migrate_parser = subparsers.add_parser("migrate", help="Migra regras entre APIs.")
-#     migrate_parser.add_argument("--rule-subtype", default=RULE_SUBTYPE)
-#     migrate_parser.add_argument("--execute", action="store_true")
-#     migrate_parser.add_argument("--recreate-existing", action="store_true")
+def build_parser() -> argparse.ArgumentParser:
+    
+    parser = argparse.ArgumentParser(
+        description="Inspeciona e migra regras de negócio de chamados entre dois GLPIs."
+    )
+    
+    parser.add_argument(
+        "--env-file",
+        choices=[".env"],
+        default=".env",
+        help="A configuração é carregada de app/.env pelo settings.py.",
+    )
 
-#     return parser
+    subparsers = parser.add_subparsers(
+        dest="command", 
+        required=True
+    )
+    
+    default_subtype = "RuleTicket"
 
+    inspect_parser = subparsers.add_parser(
+        "inspect",
+        help="Lista as regras e mostra os critérios e ações de uma amostra.",
+    )
+    
+    inspect_parser.add_argument(
+        "--side",
+        choices=["source", "target", "both"],
+        default="both",
+        help="Lado a inspecionar. Por padrão, inspeciona origem e destino.",
+    )
+    
+    inspect_parser.add_argument(
+        "--sample-limit",
+        type=int,
+        default=5,
+        help="Quantidade de regras a detalhar por lado. Padrão: 5.",
+    )
+    
+    inspect_parser.add_argument(
+        "--rule-subtype",
+        default=default_subtype,
+        help="Subtipo de regra a inspecionar. Padrão: %(default)s.",
+    )
 
-# # def main() -> int:
-# #     parser = build_parser()
-# #     args = parser.parse_args()
-# #     load_env_file(".env")
-# #     load_env_file(args.env_file)
+    migrate_parser = subparsers.add_parser(
+        "migrate",
+        help="Simula ou executa a migração das regras, critérios e ações.",
+    )
+    
+    migrate_parser.add_argument(
+        "--rule-subtype",
+        default=default_subtype,
+        help="Subtipo de regra a migrar. Padrão: %(default)s.",
+    )
+    
+    migrate_parser.add_argument(
+        "--execute",
+        action="store_true",
+        help="Grava as alterações no destino. Por padrão, apenas simula.",
+    )
+    
+    migrate_parser.add_argument(
+        "--recreate-existing",
+        action="store_true",
+        help="Permite criar outra regra com o mesmo nome no destino.",
+    )
 
-# #     if args.command == "inspect":
-# #         if args.side in {"source", "both"}:
-# #             inspect_side("source", args.sample_limit, args.rule_subtype)
-# #         if args.side in {"target", "both"}:
-# #             inspect_side("target", args.sample_limit, args.rule_subtype)
-# #         return 0
+    return parser
 
-# #     if args.command == "migrate":
-# #         return migrate(args)
+def main() -> int:
+    
+    parser = build_parser()
+    args = parser.parse_args()
 
-# #     parser.print_help()
-# #     return 1
+    if args.command == "inspect":
+        
+        sides = ("source", "target") if args.side == "both" else (args.side,)
+        
+        for side in sides:
+            inspect_side(
+                side, 
+                args.sample_limit, 
+                args.rule_subtype
+            )
+        
+        return 0
 
+    return migrate(args)
 
-# # if __name__ == "__main__":
-# #     raise SystemExit(main())
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -21,11 +21,15 @@ from app.glpi.write import (
     add_subitem,
 )
 
+from app.serializer.mail_receiver_sanatize_payload import (
+    sanatize_payload,
+)
+
 from app.shared.migrates_use import (
     labels,
     is_mail_receiver_rule,
     RULE_ITEMTYPE,
-    RULE_SUBTYPE,
+    MAIL_RULE_SUBTYPE as RULE_SUBTYPE,
     RULE_EXCLUDED_FIELDS,
     DEFAULT_RULE_FIELDS,
     DEFAULT_CHILD_FIELDS,
@@ -34,12 +38,8 @@ from app.shared.migrates_use import (
     ACTION_ITEMTYPE,
 )
 
-from app.shared.perse import (
+from app.shared.parse import (
     parse_json
-)
-
-from app.serializer.mail_receiver_sanatize_payload import (
-    sanatize_payload,
 )
 
 def fetch_rule_bundle(
@@ -62,6 +62,7 @@ def fetch_rule_bundle(
         session_token,
         RULE_ITEMTYPE, 
         rule_id, 
+        CRITERIA_ITEMTYPE
     )
     
     actions = list_subitems(
@@ -93,7 +94,6 @@ def list_mail_receiver_rules(
     return [
         rule for rule in rules if is_mail_receiver_rule(rule, subtype)
     ]
-
 
 def inspect_side(
     side: str, 
@@ -139,7 +139,7 @@ def inspect_side(
                     ACTION_ITEMTYPE,
                 )
                 
-            except RuntimeError as exc:
+            except (PermissionError, LookupError, RuntimeError) as exc:
                 print(f"    erro ao ler subitens: {exc}")
                 continue
 
@@ -194,7 +194,7 @@ def migrate(
             rule_name = labels(source_rule)
             match_key = str(source_rule.get("name")).strip().lower()
             
-            if match_key in target_names and not args.create_existing:
+            if match_key in target_names and not args.recreate_existing:
                 print(f"SKIP  --  {rule_name}: ja existe no destino")
                 skipped += 1
                 continue
@@ -208,7 +208,7 @@ def migrate(
                 )
                 
                 rule_payload = sanatize_payload(
-                    bundle["role"],
+                    bundle["rule"],
                     DEFAULT_RULE_FIELDS,
                     RULE_EXCLUDED_FIELDS,
                     rule_maps
@@ -262,7 +262,7 @@ def migrate(
                                 target_token,
                                 RULE_ITEMTYPE,
                                 rule_id,
-                                CRITERIA_ITEMTYPE,
+                                ACTION_ITEMTYPE,
                                 payload,
                             ) 
                             
@@ -280,11 +280,11 @@ def migrate(
                     f"actions={len(actions)}"
                 )
                 
-                created =+ 1
+                created += 1
                 
             except Exception as exc:
                 print(f"ERROR  {rule_name} : {exc}")
-                errors =+ 1
+                errors += 1
         
     finally:
         
@@ -334,7 +334,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     return parser
 
-
 def main() -> int:
     
     parser = build_parser()
@@ -357,7 +356,6 @@ def main() -> int:
         return 0
 
     return migrate(args)
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
