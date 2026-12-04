@@ -60,14 +60,27 @@ def send_request(
             
     except urllib.error.HTTPError as exc:
         
-        raise RuntimeError(
-            f"Erro HTTP {exc.code} em {side} [{method} {endpoint}]"
-        ) from exc
+        match exc.code:
+            
+            case 403:
+                raise PermissionError(
+                    f"Acesso negado em {side} [{method} {endpoint}]."
+                ) from exc
+                
+            case 404:
+                raise LookupError(
+                    f"Recurso não encontrado em {side} [{method} {endpoint}]."
+                ) from exc
+                
+            case _:
+                raise RuntimeError(
+                    f"Erro HTTP {exc.code} em {side} [{method} {endpoint}]."
+                ) from exc
         
     except urllib.error.URLError as exc:
         
         raise RuntimeError(
-            f"Erro de conexao em {side} : {exc}"
+            f"Erro de conexão em {side} [{method} {endpoint}]: {exc.reason}"
         ) from exc
     
 def init_session(side: str) -> str:
