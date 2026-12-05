@@ -224,8 +224,6 @@ def migrate(args: argparse.Namespace) -> int:
                     
                     new_rule_id = int(result["id"])
                     
-                    target_names.add(match_key)
-
                     for itemtype, payload in children:
                         add_subitem(
                             target_token, 
@@ -239,7 +237,6 @@ def migrate(args: argparse.Namespace) -> int:
                 
                 else:
                     detail = f"rule={json.dumps(rule_payload, ensure_ascii=False)}"
-                    target_names.add(match_key)
 
                 criteria_count = sum(
                     itemtype == CRITERIA_ITEMTYPE for itemtype, _ in children
