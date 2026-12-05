@@ -13,8 +13,8 @@ O repositório tem três partes, usadas em momentos diferentes:
 
 ```
               ┌──────────────── máquina de quem migra ─────────────────┐
-              │  python3 -m app.migrations.<script>                     │
-              │    lê .env (URLs e tokens)  ·  grava dados/ (local)     │
+              │  python3 -m app.commands <recurso>                      │
+              │    lê app/.env (URLs e tokens) · grava dados/ (local)   │
               └────────────┬───────────────────────────┬───────────────┘
                            │ GET                        │ GET + POST/PUT
                            ▼                            ▼
@@ -26,7 +26,7 @@ O repositório tem três partes, usadas em momentos diferentes:
 
 | Fluxo | Situação | O que usar |
 |---|---|---|
-| **A** | Origem e destino já existem | `app/` + `.env` (bloco 1). `container/` não é usado. |
+| **A** | Origem e destino já existem | `app/` + `app/.env` (bloco 1). `container/` não é usado. |
 | **B** | É preciso criar o destino: um ensaio descartável na própria máquina, ou o destino oficial num servidor com Docker | `container/` (compose ou swarm) para subir o destino; depois, `app/` como no fluxo A |
 | **C** | Atualizar um GLPI 10 bare-metal para GLPI 11 em Docker copiando o banco inteiro (dump), sem API | `container/` + o guia do fluxo C, no fim deste arquivo |
 
@@ -35,155 +35,154 @@ O repositório tem três partes, usadas em momentos diferentes:
 ```
 GLPI/
 ├── app/                        código da migração por API (Python)
-│   ├── commands/               camada 1 · comandos do operador
-│   ├── migrations/             camada 2 · scripts de migração (migrate_*.py)
-│   ├── migrations_rules/       camada 3 · regras de migração
-│   │   ├── models/
-│   │   ├── resources/
-│   │   └── transformation/
-│   ├── glpi/                   camada 4 · cliente da API do GLPI (glpi_api.py)
-│   │   └── leitura/
-│   ├── armazenamento/          camada 4 · estado local (de-para, caches)
-│   └── config/                 camada 4 · leitura do .env
+│   ├── commands/               ponto de entrada: python3 -m app.commands <recurso>
+│   ├── migrations/             um módulo por recurso (migrate_*.py)
+│   ├── serializer/             montagem do payload de cada recurso
+│   ├── shared/                 funções puras e constantes das migrações
+│   ├── glpi/                   client.py (HTTP e sessão), loader.py (leitura), write.py (gravação)
+│   ├── config/                 settings.py: lê o app/.env
+│   ├── .env.example            modelo de configuração
+│   └── requirements.txt
 ├── container/                  stack opcional de um GLPI destino
 │   ├── docker-compose.yml      para uma máquina
 │   ├── docker-swarm.yml        para um cluster Docker Swarm
 │   ├── nginx/default.conf      porta de entrada do GLPI da stack
 │   └── Makefile                comandos da stack (make help)
 ├── dados/                      local, fora do Git
-├── tests/
-├── .env.example                modelo de configuração (cp .env.example .env)
 ├── ARCHITECTURE.md             arquitetura em camadas do app/
 └── README.md
 ```
 
 ## Arquitetura do código (`app/`)
 
-O código está organizado em quatro camadas. Cada uma só importa as de baixo: os
-comandos chamam as migrações, as migrações usam as regras, e a infraestrutura é quem
-fala com o GLPI, com os arquivos locais e com o `.env`. O detalhamento está no
-[ARCHITECTURE.md](ARCHITECTURE.md).
+Cada camada só usa as de baixo. Os detalhes estão no [ARCHITECTURE.md](ARCHITECTURE.md).
 
-| Camada | Diretório | Responsabilidade | Estado atual |
-|---|---|---|---|
-| 1 · Comandos | `app/commands/` | Recebe o comando do operador e mostra o resultado | `__main__.py` criado, ainda vazio |
-| 2 · Migrações | `app/migrations/` | Executa cada migração passo a passo | Os 5 scripts `migrate_*.py`; cada um ainda contém também a parte de comando e as regras |
-| 3 · Regras de migração | `app/migrations_rules/` | Decide o que copiar, como comparar e como traduzir ids (sem acesso à rede) | Vazia: as regras ainda estão dentro dos scripts |
-| 4 · Infraestrutura | `app/glpi/`, `app/armazenamento/`, `app/config/` | Fala com a API do GLPI, guarda o estado local e lê o `.env` | `app/glpi/glpi_api.py` (sessão, paginação, leitura e gravação); as demais pastas vazias |
-
-A reorganização é incremental: os scripts já rodam na estrutura nova, e as funções
-vão sendo extraídas deles para as camadas 1, 3 e 4.
-
-### Scripts de migração
-
-| Script | O que migra | Como evita duplicar ao rodar de novo |
+| Camada | Diretório | Responsabilidade |
 |---|---|---|
-| `migrate_entities.py` | `Entity`, preservando a hierarquia | Pai + nome |
-| `migrate_service_levels.py` | `SLA` e qualquer itemtype simples via `--itemtype` (ex.: `Project`). Com `--with-tasks`, também `ProjectTask`; com `--with-links`, também `ProjectTaskLink` | Campos de `--match-fields`; tarefas pelo uuid; vínculos por origem + destino + tipo |
-| `migrate_mail_receiver_rules.py` | `Rule` do tipo `RuleMailCollector`, com critérios e ações | Nome da regra |
-| `migrate_ticket_business_rules.py` | `Rule` do tipo `RuleTicket`, com critérios e ações | Nome da regra |
-| `migrate_tickets.py` | `Ticket` e seus atores (requerente, atribuído, observador), em lotes | Arquivo de de-para (`--depara-file`) |
+| Comandos | `app/commands/` | Recebe o comando do operador e direciona para a migração certa |
+| Migrações | `app/migrations/` | Executa cada migração passo a passo (dry-run ou execução) |
+| Regras puras | `app/shared/`, `app/serializer/` | Decide o que copiar, como comparar, como montar o payload |
+| Infraestrutura | `app/glpi/`, `app/config/` | Fala com a API do GLPI e lê a configuração |
+
+### Migrações
+
+| Comando | Módulo | O que migra | Como evita duplicar |
+|---|---|---|---|
+| `entity` | `migrate_entities.py` | `Entity`, preservando a hierarquia | Pai + nome |
+| `generica --itemtype SLA` | `migrate_service_levels.py` | `SLA` e itemtypes simples | Campos de `--match-fields` |
+| `projetos` | `migrate_service_levels.py` | `Project` (+ `ProjectTask` com `--with-tasks`, + `ProjectTaskLink` com `--with-links`) | Campos de comparação; tarefas pelo uuid; vínculos por origem + destino + tipo |
+| `rule --subtipo RuleMailCollector` | `migrate_mail_receiver_rules.py` | Regras do coletor de e-mail, com critérios e ações | Nome da regra |
+| `rule --subtipo RuleTicket` | `migrate_ticket_business_rules.py` | Regras de negócio de chamados, com critérios e ações | Nome da regra |
+| `ticket` | `migrate_tickets.py` | `Ticket` e seus atores, em lotes | De-para em `dados/tickets_depara.json` |
 
 ## Pré-requisitos
 
-- **Python 3.10 ou mais novo.** Os scripts usam só a biblioteca padrão; não há nada
-  para instalar com `pip`.
+- **Python 3.12 ou mais novo.**
+- **Dependências:** `python3 -m venv app/.venv && app/.venv/bin/pip install -r app/requirements.txt`.
+  Antes de rodar os comandos, ative o ambiente: `source app/.venv/bin/activate`.
 - **Acesso de rede** da máquina até as URLs dos dois GLPIs.
-- **API REST habilitada nos dois GLPIs**, com App-Token e token de usuário. O passo a
-  passo está nos comentários do `.env.example`. O usuário precisa de um perfil que veja
-  tudo (ex.: Super-Admin): sem o direito "Ver todos" em Chamados, a origem lista só
-  parte dos tickets.
-- **Só para os fluxos B e C:** Docker com Compose v2 e `make`. Para o Swarm, um nó
-  iniciado com `docker swarm init`.
+- **API REST habilitada nos dois GLPIs**, com App-Token (opcional) e token de usuário. O
+  passo a passo está nos comentários do `app/.env.example`. O usuário precisa de um perfil
+  que veja tudo (ex.: Super-Admin): sem o direito "Ver todos" em Chamados, a origem lista
+  só parte dos tickets.
+- **Só para os fluxos B e C:** Docker com Compose v2 e `make`. Para o Swarm, um nó iniciado
+  com `docker swarm init`.
 
 ## Configuração
 
 ```bash
-cp .env.example .env
+cp app/.env.example app/.env
 ```
 
 - **Bloco 1 (MIGRAÇÃO):** obrigatório para usar `app/`. URLs e tokens da origem e do
   destino, e os de-para opcionais.
-- **Bloco 2 (CONTAINER):** só para os fluxos B e C. Senhas do banco da stack, endereço
-  e porta.
+- **Bloco 2 (CONTAINER):** só para os fluxos B e C. Senhas do banco do GLPI destino
+  (root e usuário `glpi` do MariaDB da stack), endereço e porta. A origem nunca usa
+  senha de banco: só é lida pela API, com as credenciais do bloco 1.
 
-Os scripts leem o `.env` da pasta onde são executados: rode-os sempre a partir da raiz
-do repositório.
+O `app/.env` é sempre lido de `app/`. Rode os comandos a partir da raiz do repositório
+(`GLPI/`), porque os arquivos de `dados/` são gravados a partir dela.
 
 ## Fluxo A — Migrar entre dois GLPIs pela API
 
 Regras gerais:
 
-- Rode a partir da raiz: `python3 -m app.migrations.<script> ...`.
-- **Todo script roda em dry-run por padrão:** mostra o que faria e não grava nada. Só
+- Rode a partir da raiz, com o ambiente ativado: `python3 -m app.commands <recurso> [opções]`.
+- **Todo comando roda em dry-run por padrão:** mostra o que faria e não grava nada. Só
   grava no destino com `--execute`. Rode sempre o dry-run antes.
+- A origem é só lida; toda gravação vai para o destino.
 - Rodar de novo é seguro: o que já existe no destino aparece como `SKIP`. Com
   `--update-existing`, o que já existe recebe as diferenças da origem (entidades,
   registros e tickets).
 - Guarde as saídas em `dados/`, por exemplo: `... | tee dados/entidades_dryrun.txt`.
-- **Usuários, grupos, categorias, tipos de requisição e calendários não são migrados
-  pelos scripts:** eles precisam existir no destino. Se os ids forem diferentes entre
-  origem e destino, preencha `GLPI_FIELD_MAPS` no `.env`. O script de tickets lista, no
-  fim, os ids que passaram sem de-para; confira essa lista antes do `--execute`.
+- **Usuários, grupos, categorias, tipos de requisição e calendários não são migrados:**
+  eles precisam existir no destino. Se os ids forem diferentes, preencha
+  `GLPI_FIELD_MAPS` no `app/.env`. A migração de tickets lista, no fim, os ids que passaram
+  sem de-para; confira essa lista antes do `--execute`.
 
 Ordem recomendada (cada passo usa o que o anterior criou):
 
 **1. Conferir o acesso aos dois lados** (só leitura):
 
 ```bash
-python3 -m app.migrations.migrate_entities inspect --side both
+python3 -m app.commands inspecao entity --side both
 ```
 
 **2. Entidades:**
 
 ```bash
-python3 -m app.migrations.migrate_entities migrate | tee dados/entidades_dryrun.txt
-python3 -m app.migrations.migrate_entities migrate --execute | tee dados/entidades_execucao.txt
+python3 -m app.commands entity | tee dados/entidades_dryrun.txt
+python3 -m app.commands entity --execute | tee dados/entidades_execucao.txt
 ```
+
+Se o destino já recebeu entidades de uma migração anterior, em que a raiz da origem foi
+recriada como filha, use `--no-skip-root` para manter a mesma árvore.
 
 **3. SLA:**
 
 ```bash
-python3 -m app.migrations.migrate_service_levels migrate --itemtype SLA
+python3 -m app.commands generica --itemtype SLA
 ```
 
-**4. Regras** (coletor de e-mail e regras de negócio de tickets):
+**4. Regras** (coletor de e-mail e regras de negócio de chamados):
 
 ```bash
-python3 -m app.migrations.migrate_mail_receiver_rules migrate
-python3 -m app.migrations.migrate_ticket_business_rules migrate
+python3 -m app.commands rule --subtipo RuleMailCollector
+python3 -m app.commands rule --subtipo RuleTicket
 ```
 
-Não use `--recreate-existing`: hoje ele cria uma segunda regra com o mesmo nome em vez
-de substituir a existente.
+Não use `--recreate-existing`: ele cria uma segunda regra com o mesmo nome em vez de
+substituir a existente.
 
 **5. Projetos, tarefas e vínculos:**
 
 ```bash
-python3 -m app.migrations.migrate_service_levels migrate --itemtype Project \
-  --fields all --match-fields name,entities_id,is_deleted --include-deleted \
+python3 -m app.commands projetos \
+  --match-fields name,entities_id,is_deleted --include-deleted \
   --with-tasks --task-cache dados/tarefas_origem.json --with-links
 ```
 
-- `--fields all` é necessário: sem ele, o script usa a lista de campos de SLA.
-- As tarefas são lidas uma a uma por id (de 1 até `--task-max-id`, padrão 3000),
-  porque a listagem da API só traz as tarefas em que o usuário está na equipe. O
-  resultado fica no `--task-cache`; apague o arquivo para ler de novo. Aumente
-  `--task-max-id` se a origem tiver ids maiores.
+- O comando `projetos` já usa `--itemtype Project` e `--fields all`.
+- As tarefas são lidas uma a uma por id (de 1 até `--task-max-id`, padrão 3000), porque
+  a listagem da API só traz as tarefas em que o usuário está na equipe. Ids inexistentes
+  (404) ou sem permissão (403) são contados e ignorados. O resultado fica no
+  `--task-cache`; apague o arquivo para ler de novo.
 
 **6. Tickets, em lotes:**
 
 ```bash
-python3 -m app.migrations.migrate_tickets --limit 50 --depara-file dados/tickets_depara.json
-python3 -m app.migrations.migrate_tickets --limit 50 --depara-file dados/tickets_depara.json --execute
+python3 -m app.commands ticket --limit 50
+python3 -m app.commands ticket --limit 50 --execute
 ```
 
-- **Sempre passe `--depara-file dados/tickets_depara.json`.** É esse arquivo que
-  registra os tickets já migrados. Sem ele, o script não encontra o de-para e uma
-  execução com `--execute` duplica os tickets no destino.
-- `--order DESC` (padrão) começa pelos mais recentes; `--order ASC`, pelos mais
-  antigos. Para o próximo lote: `--start 50`, `--start 100`...
+- O de-para fica em `dados/tickets_depara.json` (padrão de `--depara-file`). É ele que
+  evita criar o mesmo ticket duas vezes.
+- `--order DESC` (padrão) começa pelos mais recentes; `--order ASC`, pelos mais antigos.
+  Para o próximo lote: `--start 50`, `--start 100`...
 - Os tickets são criados sem disparar e-mails nem regras de negócio no destino.
+
+Os módulos também podem ser chamados direto (`python3 -m app.migrations.migrate_entities
+migrate ...`); o `app.commands` só escolhe o módulo e repassa as opções.
 
 ## Fluxo B — Subir um GLPI destino com `container/`
 
@@ -204,7 +203,7 @@ Quando usar:
 
 ### Passo a passo (compose)
 
-1. Preencha o bloco 2 do `.env` (as duas senhas são obrigatórias).
+1. Preencha o bloco 2 do `app/.env`: as senhas `root` e `glpi` do banco do destino são obrigatórias.
 2. Suba a stack:
    ```bash
    cd container
@@ -215,8 +214,8 @@ Quando usar:
    o assistente de instalação, conclua-o com os dados do bloco 2 (servidor `db`,
    usuário e senha do banco).
 4. Troque as senhas das contas padrão do GLPI: `glpi`, `tech`, `normal` e `post-only`.
-5. Habilite a API e gere os tokens (passo a passo no `.env.example`). No bloco 1 do
-   `.env`, use `TARGET_GLPI_URL=http://localhost:8081`.
+5. Habilite a API e gere os tokens (passo a passo no `app/.env.example`). No bloco 1 do
+   `app/.env`, use `TARGET_GLPI_URL=http://localhost:8081`.
 6. Siga o fluxo A.
 
 ### Swarm
@@ -285,13 +284,13 @@ lista todos.
 
 ## Segurança dos dados
 
-- **O que fica só na máquina de quem executa:** o `.env` (tokens e senhas) e a pasta
+- **O que fica só na máquina de quem executa:** o `app/.env` (tokens e senhas) e a pasta
   `dados/` (de-para, cópia das tarefas da origem, relatórios com títulos de chamados).
   O `.gitignore` já exclui os dois, além de dumps (`*.sql`), backups e saídas que os
   scripts gravem fora de `dados/`.
 - **Backups do `make backup`:** ficam em `container/backups/` e contêm o banco inteiro
   e os volumes do GLPI (documentos, anexos e plugins), que podem ter dados da empresa.
-  O `.env` não entra no backup. Não compartilhe nem versione.
+  O `app/.env` não entra no backup. Não compartilhe nem versione.
 - **Antes de cada commit,** confira o que vai entrar: `git add -A --dry-run`.
 
 ---
@@ -445,7 +444,7 @@ Execute **no host Docker**, dentro da pasta `container/` do projeto:
 
 ```bash
 # Parar qualquer container em execução
-docker compose --env-file ../.env down
+docker compose --env-file ../app/.env down
 
 # Criar volumes (se ainda não existirem)
 docker volume create glpi_glpi_data
@@ -495,7 +494,7 @@ docker run --rm \
 DESTINO_LOCAL="./backups/migration"
 
 # Subir apenas o container do banco
-docker compose --env-file ../.env up -d db
+docker compose --env-file ../app/.env up -d db
 
 # Aguardar MySQL estar pronto
 until docker exec glpi_mysql mysqladmin ping -h 127.0.0.1 -u root -p"${MYSQL_ROOT_PASSWORD}" --silent 2>/dev/null; do
@@ -519,14 +518,14 @@ echo "Banco restaurado."
 ### Passo 7 — Subir a stack completa
 
 ```bash
-docker compose --env-file ../.env up -d
+docker compose --env-file ../app/.env up -d
 ```
 
 Acompanhe os logs — o GLPI 11 irá detectar o banco na versão 10 e rodar a
 migração automática. Isso pode levar alguns minutos:
 
 ```bash
-docker compose --env-file ../.env logs -f glpi
+docker compose --env-file ../app/.env logs -f glpi
 ```
 
 Aguarde até surgir uma mensagem indicando que o GLPI está pronto.
@@ -535,7 +534,7 @@ Aguarde até surgir uma mensagem indicando que o GLPI está pronto.
 
 ### Passo 8 — Validação pós-migração
 
-Acesse `http://<host-docker>:8081` e verifique (de outra máquina, só com `GLPI_BIND_ADDRESS=0.0.0.0` no `.env`):
+Acesse `http://<host-docker>:8081` e verifique (de outra máquina, só com `GLPI_BIND_ADDRESS=0.0.0.0` no `app/.env`):
 
 - [ ] Login com credenciais de produção funciona
 - [ ] Tickets, usuários e inventário estão presentes
@@ -579,5 +578,5 @@ Caso algo dê errado, basta não redirecionar o DNS e continuar usando o bare-me
 enquanto investiga:
 
 ```bash
-docker compose --env-file ../.env logs -f glpi
+docker compose --env-file ../app/.env logs -f glpi
 ```

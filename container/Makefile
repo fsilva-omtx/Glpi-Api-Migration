@@ -1,8 +1,8 @@
 # Operação da stack de container/ (GLPI 11 destino: MariaDB + GLPI + nginx).
 # Rode nesta pasta (cd container && make up) ou da raiz (make -C container up).
-# As variáveis vêm do .env da raiz do projeto.
+# As variáveis vêm do app/.env do projeto.
 
-ENV_FILE := ../.env
+ENV_FILE := ../app/.env
 ifneq (,$(wildcard $(ENV_FILE)))
 include $(ENV_FILE)
 export
@@ -23,7 +23,7 @@ BACKUP_FILE := $(BACKUP_PATH)/database.sql
 PROJECT_ARCHIVE := $(BACKUP_PATH)/project_files.tar.gz
 
 # O .env (tokens e senhas) nunca entra no backup: cada máquina tem o seu.
-PROJECT_FILES := .env.example container/Makefile container/docker-compose.yml container/docker-swarm.yml container/nginx/default.conf
+PROJECT_FILES := app/.env.example container/Makefile container/docker-compose.yml container/docker-swarm.yml container/nginx/default.conf
 GLPI_DATA_VOLUME := $(PROJECT_NAME)_glpi_data
 GLPI_PLUGINS_VOLUME := $(PROJECT_NAME)_glpi_plugins
 GLPI_MARKETPLACE_VOLUME := $(PROJECT_NAME)_glpi_marketplace
@@ -64,9 +64,9 @@ help:
 	@echo "  make restore-dump DUMP_DIR=backups/migration - APAGA o banco do container e importa o dump"
 
 check-env:
-	@test -f "$(ENV_FILE)" || { echo "Arquivo $(ENV_FILE) nao encontrado. Na raiz do projeto: cp .env.example .env"; exit 1; }
-	@test -n "$$MYSQL_ROOT_PASSWORD" || { echo "Preencha MYSQL_ROOT_PASSWORD no .env da raiz"; exit 1; }
-	@test -n "$$GLPI_DB_PASSWORD" || { echo "Preencha GLPI_DB_PASSWORD no .env da raiz"; exit 1; }
+	@test -f "$(ENV_FILE)" || { echo "Arquivo $(ENV_FILE) nao encontrado. Na raiz do projeto: cp app/.env.example app/.env"; exit 1; }
+	@test -n "$$MYSQL_ROOT_PASSWORD" || { echo "Preencha MYSQL_ROOT_PASSWORD no app/.env"; exit 1; }
+	@test -n "$$GLPI_DB_PASSWORD" || { echo "Preencha GLPI_DB_PASSWORD no app/.env"; exit 1; }
 
 build: check-env
 	@mkdir -p $(BACKUP_DIR)

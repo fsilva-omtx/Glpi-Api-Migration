@@ -3,129 +3,240 @@ import json
 import os
 from typing import Any
 
-from app.glpi.glpi_api import (
-    GLPIClient,
-    get_config,
-    is_scalar,
-    load_env_file,
-    parse_json_env,
+from app.config import settings
+
+from app.glpi.client import (
+    init_session, 
+    kill_session,
+    send_request
 )
 
-DEFAULT_LIMIT = 50
-TICKET_READALL = 1024  # direito "Ver todos" em Chamados
-EXCLUDED_FIELDS = {"id", "links", "date_mod", "users_id_lastupdater"}
-# Campos que usam o de-para de outra chave do GLPI_FIELD_MAPS.
-MAP_ALIASES = {
-    "users_id_recipient": "users_id",
-    "slas_id_ttr": "slas_id",
-    "slas_id_tto": "slas_id",
-    "olas_id_ttr": "olas_id",
-    "olas_id_tto": "olas_id",
-    "slalevels_id_ttr": "slalevels_id",
-    "olalevels_id_ttr": "olalevels_id",
-}
-# Ticket_User.type e Group_Ticket.type -> chave de _actors (CommonITILActor).
-ACTOR_TYPES = {1: "requester", 2: "assign", 3: "observer"}
-ACTOR_SOURCES = (
-    ("Ticket_User", "User", "users_id"),
-    ("Group_Ticket", "Group", "groups_id"),
+from app.glpi.loader import (
+    get_item,
+    list_subitems,
 )
-# Na criacao: sem e-mail, sem regra de negocio e sem trocar quem abriu o ticket.
-CREATE_FLAGS = {"_disablenotif": True, "_skip_rules": True, "_skip_auto_assign": True}
-UPDATE_FLAGS = {"_disablenotif": True, "_skip_rules": True}
 
-class FieldMapper:
+from app.glpi.write import (
+    add_item,
+    update_item
+)
+
+from app.shared.migrates_use import (
+    ACTOR_TYPES,
+    MAP_ALIASES,
+    CREATE_FLAGS,
+    EXCLUDED_FIELDS,
+    TICKET_READALL,
+    UPDATE_FLAGS,
+    DEFAULT_LIMIT
+)
+
+from app.shared.parse import (
+    parse_total,
+    parse_json
+)
+
+from app.shared.validation import (
+    is_calar
+)
+
+def map_field(
+    field: str,
+    value: Any,
+    field_maps: dict[str, dict[str, Any]],
+    aliases: dict[str, str],
+) -> tuple[Any, str | None]:
+    """Retorna o valor traduzido e, se faltar um de-para, o nome do campo."""
     
-    def __init__(self, field_maps: dict[str, dict[str, Any]]):
-        self.field_maps = field_maps
-        self.missing: dict[str, set[Any]] = {}
-        
-    def map(self, field: str, value: Any) -> Any:
-        key = MAP_ALIASES.get(field, field)
-        if not key.endswith("_id") or value in (None, 0, "0", ""):
-            return value
-        mapping = self.field_maps.get(key, {})
-        if str(value) in mapping:
-            return mapping[str(value)]
-        self.missing.setdefault(key, set()).add(value)
-        return value
-        
-def load_depara(path: str) -> dict[int, int]:
-    if not os.path.exists(path):
+    key = aliases.get(field, field)
+
+    if not key.endswith("_id") or value in (None, 0, "0", ""):
+        return value, None
+
+    mapping = field_maps.get(key, {})
+    source_id = str(value)
+
+    if source_id in mapping:
+        return mapping[source_id], None
+
+    return value, key
+
+def load_depara(
+    path: str
+) -> dict[int, int]:
+    """Carrega o mapa de IDs de origem para destino. Arquivo ausente retorna mapa vazio."""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+            
+    except FileNotFoundError:
         return {}
-    with open(path, "r", encoding="utf-8") as handle:
-        return {int(key): int(value) for key, value in json.load(handle).items()}
+
+    return {
+        int(source_id) : int(target_id) for source_id, target_id in data.items()
+    }
     
-def save_depara(path: str, depara: dict[int, int]) -> None:
+def save_depara(
+    path: str, 
+    depara: dict[int, int]
+) -> None:
+    """Salva o de-para de tickets, ordenado pelo ID de origem."""
+
     tmp_path = f"{path}.tmp"
+
+    data = {
+        str(source_id) : target_id for source_id, target_id in sorted(depara.items())
+    }
+
     with open(tmp_path, "w", encoding="utf-8") as handle:
-        json.dump({str(key): value for key, value in sorted(depara.items())}, handle, indent=2)
+        json.dump(
+            data, 
+            handle, 
+            ensure_ascii=False, 
+            indent=2
+        )
+
     os.replace(tmp_path, path)
     
 def fetch_tickets(
-    client: GLPIClient, args: argparse.Namespace
+    source_token: str,
+    args: argparse.Namespace,
 ) -> tuple[list[dict[str, Any]], int | None]:
+    """Busca um lote de chamados da origem e devolve o total visível, quando informado."""
+    
     tickets: list[dict[str, Any]] = []
     total = None
     offset = args.start
 
     while len(tickets) < args.limit:
+        
         size = min(args.range_size, args.limit - len(tickets))
-        query = {
-            "range": f"{offset}-{offset + size - 1}",
-            "sort": "id",
-            "order": args.order,
-            "expand_dropdowns": "false",
-            "get_hateoas": "false",
-        }
-        data, headers = client._request_with_headers("GET", "Ticket/", query=query)
+
+        data, headers = send_request(
+            "source",
+            "GET",
+            "Ticket/",
+            session_token=source_token,
+            query={
+                "range": f"{offset}-{offset + size - 1}",
+                "sort": "id",
+                "order": args.order,
+                "expand_dropdowns": "false",
+                "get_hateoas": "false",
+            },
+        )
+
         if not isinstance(data, list):
-            raise SystemExit("Resposta inesperada ao listar Ticket na origem.")
-        tickets.extend(data)
-        total = client._parse_total(headers.get("Content-Range", ""))
-        if len(data) < size:
+            raise RuntimeError("Resposta inesperada ao listar chamados na origem.")
+
+        page_total = parse_total(headers.get("Content-Range", ""))
+        if page_total is not None:
+            total = page_total
+
+        if not data:
             break
-        offset += size
+
+        tickets.extend(data[:size])
+        offset += len(data)
+
+        if total is not None and offset >= total:
+            break
+        
+        if total is None and len(data) < size:
+            break
 
     return tickets, total
     
 def fetch_actors(
-    client: GLPIClient, ticket_id: int, mapper: FieldMapper
+    source_token: str,
+    ticket_id: int,
+    field_maps: dict[str, dict[str, Any]],
+    missing: dict[str, set[Any]],
 ) -> dict[str, list[dict[str, Any]]]:
+    """Busca os atores do chamado e registra os IDs sem de-para em missing."""
+    
     actors: dict[str, list[dict[str, Any]]] = {kind: [] for kind in ACTOR_TYPES.values()}
-    for subitemtype, itemtype, field in ACTOR_SOURCES:
-        for row in client.list_subitems("Ticket", ticket_id, subitemtype):
+    actor_sources = (
+        ("Ticket_User", "User", "users_id"),
+        ("Group_Ticket", "Group", "groups_id"),
+    )
+
+    for subitemtype, itemtype, field in actor_sources:
+        
+        rows = list_subitems(
+            "source", 
+            source_token, 
+            "Ticket", 
+            ticket_id, 
+            subitemtype
+        )
+
+        for row in rows:
+            
             kind = ACTOR_TYPES.get(int(row.get("type") or 0))
+            
             if kind is None:
                 continue
-            actor: dict[str, Any] = {
-                "itemtype": itemtype,
-                "items_id": mapper.map(field, int(row.get(field) or 0)),
+
+            source_id = int(row.get(field) or 0)
+            
+            target_id, missing_field = map_field(
+                field, 
+                source_id, 
+                field_maps, 
+                MAP_ALIASES
+            )
+
+            if missing_field is not None:
+                missing.setdefault(missing_field, set()).add(source_id)
+
+            actor = {
+                "itemtype": itemtype, 
+                "items_id": target_id
             }
+
             if itemtype == "User":
                 actor["use_notification"] = int(row.get("use_notification") or 0)
                 actor["alternative_email"] = row.get("alternative_email") or ""
+
             actors[kind].append(actor)
-    return actors    
+
+    return actors
 
 def migrate(args: argparse.Namespace) -> int:
-    mapper = FieldMapper(parse_json_env("GLPI_FIELD_MAPS"))
+    
+    field_maps = parse_json(settings.GLPI_FIELD_MAPS.strip())
     depara = load_depara(args.depara_file)
-    created = 0
-    updated = 0
-    skipped = 0
+    missing: dict[str, set[Any]] = {}
+    created = updated = skipped = 0
 
-    with GLPIClient(get_config("SOURCE", "source")) as source, GLPIClient(
-        get_config("TARGET", "target")
-    ) as target:
-        profile = source._request("GET", "getActiveProfile")["active_profile"]
-        if not int(profile.get("ticket") or 0) & TICKET_READALL:
+    source_token = init_session("source")
+    target_token = None
+
+    try:
+        
+        target_token = init_session("target")
+
+        profile_data, _ = send_request(
+            "source", 
+            "GET", 
+            "getActiveProfile", 
+            session_token=source_token
+        )
+        
+        profile = profile_data["active_profile"]
+        
+        if not (int(profile.get("ticket") or 0) & TICKET_READALL):
             print(
                 f"AVISO  perfil {profile.get('name')} sem 'Ver todos' em Chamados: "
                 "a origem so lista parte dos tickets"
             )
 
-        tickets, total = fetch_tickets(source, args)
+        tickets, total = fetch_tickets(
+            source_token, 
+            args
+        )
+        
         print(f"Origem: {total if total is not None else '?'} ticket(s) visiveis")
         print(
             f"Lote: {len(tickets)} ticket(s) a partir da posicao {args.start}, "
@@ -135,98 +246,181 @@ def migrate(args: argparse.Namespace) -> int:
         print("Modo: execucao" if args.execute else "Modo: dry-run")
 
         for ticket in tickets:
+        
             source_id = int(ticket["id"])
             label = f"#{source_id} {ticket.get('name') or '(sem titulo)'}"
-            payload = {
-                field: mapper.map(field, value)
-                for field, value in ticket.items()
-                if field not in EXCLUDED_FIELDS and is_scalar(value)
-            }
+            payload: dict[str, Any] = {}
+
+            for field, value in ticket.items():
+                
+                if field in EXCLUDED_FIELDS or not is_calar(value):
+                    continue
+
+                mapped_value, missing_field = map_field(
+                    field, 
+                    value, 
+                    field_maps, 
+                    MAP_ALIASES
+                )
+                
+                payload[field] = mapped_value
+
+                if missing_field is not None:
+                    missing.setdefault(missing_field, set()).add(value)
 
             if source_id in depara:
+                
                 target_id = depara[source_id]
+
                 if not args.update_existing:
                     print(f"SKIP   {label}: ja migrado como #{target_id}")
                     skipped += 1
                     continue
-                current = target.get_item("Ticket", target_id)
-                changes = {key: value for key, value in payload.items() if current.get(key) != value}
+
+                current = get_item(
+                    "target", 
+                    target_token, 
+                    "Ticket", 
+                    target_id
+                )
+                
+                changes = {
+                    field: value
+                    for field, value in payload.items()
+                    if current.get(field) != value
+                }
+
                 if not changes:
                     print(f"SKIP   {label}: sem diferencas")
                     skipped += 1
                     continue
+
                 if args.execute:
-                    target.update_item("Ticket", target_id, {**changes, **UPDATE_FLAGS})
+                    update_item(
+                        target_token, 
+                        "Ticket", 
+                        target_id, 
+                        {**changes, **UPDATE_FLAGS}
+                    )
+
                 print(f"UPDATE {label}: {', '.join(changes)}")
                 updated += 1
                 continue
 
-            actors = fetch_actors(source, source_id, mapper)
+            actors = fetch_actors(
+                source_token, 
+                source_id, 
+                field_maps, 
+                missing
+            )
+            
             actor_summary = " ".join(f"{kind}={len(items)}" for kind, items in actors.items())
+            
+            detail = f"status={ticket.get('status')} {actor_summary}"
+
             if args.execute:
-                result = target.add_item("Ticket", {**payload, "_actors": actors, **CREATE_FLAGS})
-                depara[source_id] = int(result["id"])
-                save_depara(args.depara_file, depara)
-                print(
-                    f"CREATE {label}: novo #{result.get('id')} "
-                    f"status={ticket.get('status')} {actor_summary}"
+                result = add_item(
+                    target_token, 
+                    "Ticket", 
+                    {**payload, "_actors": actors, **CREATE_FLAGS}
                 )
-            else:
-                print(f"CREATE {label}: status={ticket.get('status')} {actor_summary}")
+                
+                target_id = int(result["id"])
+                
+                depara[source_id] = target_id
+                
+                save_depara(args.depara_file, depara)
+                
+                detail = f"novo #{target_id} {detail}"
+
+            print(f"CREATE {label}: {detail}")
             created += 1
 
         print(f"Resumo -> created={created} updated={updated} skipped={skipped}")
-        if mapper.missing:
-            print("Ids copiados sem de-para no GLPI_FIELD_MAPS (confira se sao os mesmos no destino):")
-            for key, values in sorted(mapper.missing.items()):
-                print(f"  {key}: {sorted(values, key=str)}")
+
+        if missing:
+            print("IDs copiados sem de-para em GLPI_FIELD_MAPS:")
+            for field, values in sorted(missing.items()):
+                print(f"  {field}: {sorted(values, key=str)}")
+
         return 0
 
+    finally:
+        
+        kill_session(
+            "target", 
+            target_token
+        )
+        
+        kill_session(
+            "source", 
+            source_token
+        )
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Migra tickets entre dois GLPIs via API, em lotes."
-    )
+    
+    parser = argparse.ArgumentParser(description="Migra tickets entre dois GLPIs via API, em lotes.")
+    
     parser.add_argument(
-        "--env-file",
-        default=".env",
-        help="Arquivo com credenciais de API. Padrao: .env",
+        "--limit", 
+        type=int, 
+        default=DEFAULT_LIMIT, 
+        help="Quantos tickets buscar neste lote."
     )
+    
     parser.add_argument(
-        "--limit",
-        type=int,
-        default=DEFAULT_LIMIT,
-        help="Quantos tickets buscar neste lote. Padrao: 50.",
+        "--start", 
+        type=int, 
+        default=0, 
+        help="Posicao inicial na lista da origem (0 = primeiro)."
     )
+    
     parser.add_argument(
-        "--start",
-        type=int,
-        default=0,
-        help="Posicao inicial na lista da origem (0 = primeiro). Ex.: 50 pega o segundo lote.",
+        "--order", 
+        choices=["DESC", "ASC"], 
+        default="DESC", 
+        help="Ordem por id."
     )
+    
     parser.add_argument(
-        "--order",
-        choices=["DESC", "ASC"],
-        default="DESC",
-        help="Ordem por id: DESC = mais recentes primeiro (padrao), ASC = mais antigos.",
+        "--range-size", 
+        type=int, 
+        default=50,
+        help="Tickets por requisicao."
     )
-    parser.add_argument("--range-size", type=int, default=50, help="Tickets por requisicao.")
+    
     parser.add_argument(
-        "--depara-file",
-        default="tickets_depara.json",
-        help="Arquivo id origem -> id destino; evita criar o mesmo ticket duas vezes.",
+        "--depara-file", 
+        default="dados/tickets_depara.json", 
+        help="Arquivo id origem -> id destino."
     )
-    parser.add_argument("--update-existing", action="store_true")
-    parser.add_argument("--execute", action="store_true")
+    
+    parser.add_argument(
+        "--update-existing", 
+        action="store_true"
+    )
+    
+    parser.add_argument(
+        "--execute", 
+        action="store_true"
+    )
+    
     return parser
 
 def main() -> int:
-    args = build_parser().parse_args()
+    
+    parser = build_parser()
+    args = parser.parse_args()
+
     if args.limit < 1 or args.start < 0 or args.range_size < 1:
-        raise SystemExit("--limit e --range-size precisam ser >= 1, e --start >= 0.")
-    load_env_file(".env")
-    load_env_file(args.env_file)
-    return migrate(args)
+        parser.error("--limit e --range-size precisam ser >= 1, e --start >= 0.")
+
+    exit_code = migrate(args)
+    
+    return exit_code
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    
+    exit_code = main()
+    raise SystemExit(exit_code)
