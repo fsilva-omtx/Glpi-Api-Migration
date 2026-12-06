@@ -6,6 +6,12 @@ import urllib.request
 from typing import Any
 from app.config import settings
 
+VALID_SIDES = {"source", "target"}
+
+def _validate_side(side: str) -> None:
+    if side not in VALID_SIDES:
+        raise ValueError(f"Lado invalido: {side!r}. Use 'source' ou 'target'.")
+
 def send_request(
     side: str,
     method: str,
@@ -19,6 +25,8 @@ def send_request(
 
     A URL e o App-Token vêm do settings. Devolve (dados, cabeçalhos da resposta).
     """
+    
+    _validate_side(side)
     
     url = settings.SOURCE_GLPI_URL if side == "source" else settings.TARGET_GLPI_URL
     app_token = settings.SOURCE_GLPI_APP_TOKEN if side == "source" else settings.TARGET_GLPI_APP_TOKEN
@@ -89,6 +97,8 @@ def init_session(side: str) -> str:
     O token do usuário vem do settings ({SIDE}_GLPI_USER_TOKEN).
     """
     
+    _validate_side(side)
+    
     user_token = settings.SOURCE_GLPI_USER_TOKEN if side == "source" else settings.TARGET_GLPI_USER_TOKEN
     if not user_token:
         raise RuntimeError("User token nao informado. Preencha .env")
@@ -112,6 +122,8 @@ def kill_session(
 ) -> None:
     
     """Encerra a sessão no GLPI do lado informado. Uma falha ao encerrar não interrompe o script."""
+    
+    _validate_side(side)
     
     if not session_token:
         return 

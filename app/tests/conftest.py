@@ -541,3 +541,28 @@ def pytest_configure(config: pytest.Config):
     config.addinivalue_line("markers", "e2e: testes end-to-end (fluxo completo via Service Layer)")
     config.addinivalue_line("markers", "cli: testes de linha de comando")
     config.addinivalue_line("markers", "slow: testes que demoram mais")
+    
+# =============================================================================
+# GLPI CLIENT
+# =============================================================================
+    
+@pytest.fixture
+def mock_settings(monkeypatch):
+    """Configura settings para testes do client GLPI."""
+    monkeypatch.setattr("app.config.settings.SOURCE_GLPI_URL", "http://source/apirest.php")
+    monkeypatch.setattr("app.config.settings.SOURCE_GLPI_APP_TOKEN", "src_app_token")
+    monkeypatch.setattr("app.config.settings.SOURCE_GLPI_USER_TOKEN", "src_user_token")
+    monkeypatch.setattr("app.config.settings.TARGET_GLPI_URL", "http://target/apirest.php")
+    monkeypatch.setattr("app.config.settings.TARGET_GLPI_APP_TOKEN", "tgt_app_token")
+    monkeypatch.setattr("app.config.settings.TARGET_GLPI_USER_TOKEN", "tgt_user_token")
+
+
+@pytest.fixture
+def mock_urllib_response():
+    """Mock response padrão para urllib."""
+    def _make_response(data=b'{"id": 1}', headers=None):
+        response = MagicMock()
+        response.read.return_value = data
+        response.headers = headers if headers is not None else {"Content-Type": "application/json"}
+        return response
+    return _make_response

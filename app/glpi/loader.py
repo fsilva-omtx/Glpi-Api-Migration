@@ -12,6 +12,9 @@ def list_items(
 ) -> list[dict[str, Any]]:
         """Lista todos os itens de um itemtype, paginando pela API."""
     
+        if range_size < 1:
+            raise ValueError("range_size precisa ser >= 1.")
+        
         items: list[dict[str, Any]] = []
         offset = 0
 
