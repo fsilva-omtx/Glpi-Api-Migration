@@ -270,6 +270,14 @@ def rule_child_field_maps_groups() -> Dict[str, Dict[str, str]]:
 
 
 @pytest.fixture
+def rule_child_field_maps_groups_50() -> Dict[str, Dict[str, str]]:
+    """Mapa que traduz apenas o grupo 50, sem colidir com valores de outros campos."""
+    return {
+        "value": {"50": "5000"}
+    }
+
+
+@pytest.fixture
 def rule_child_field_maps_sla() -> Dict[str, Dict[str, str]]:
     """Mapa para traduzir 'value' quando field='slas_id'."""
     return {
@@ -566,3 +574,227 @@ def mock_urllib_response():
         response.headers = headers if headers is not None else {"Content-Type": "application/json"}
         return response
     return _make_response
+
+# =============================================================================
+# FIXTURE: MOCK DO CLIENTE GLPI - Patch SOMENTE o que migrate_tickets IMPORTA
+# =============================================================================
+
+@pytest.fixture
+def mock_ticket_functions():
+    """
+    Mock das funções usadas por migrate_tickets, patchando NO MÓDULO DA MIGRAÇÃO.
+    fetch_tickets/fetch_actors são mockados aqui porque têm testes próprios.
+    send_request cobre apenas getActiveProfile dentro de migrate().
+    """
+    with patch("app.migrations.migrate_tickets.init_session", autospec=True) as mock_init, \
+         patch("app.migrations.migrate_tickets.kill_session", autospec=True) as mock_kill, \
+         patch("app.migrations.migrate_tickets.send_request", autospec=True) as mock_send, \
+         patch("app.migrations.migrate_tickets.fetch_tickets", autospec=True) as mock_fetch_tickets, \
+         patch("app.migrations.migrate_tickets.fetch_actors", autospec=True) as mock_fetch_actors, \
+         patch("app.migrations.migrate_tickets.get_item", autospec=True) as mock_get, \
+         patch("app.migrations.migrate_tickets.add_item", autospec=True) as mock_add, \
+         patch("app.migrations.migrate_tickets.update_item", autospec=True) as mock_upd, \
+         patch("app.migrations.migrate_tickets.load_depara", autospec=True) as mock_load, \
+         patch("app.migrations.migrate_tickets.save_depara", autospec=True) as mock_save, \
+         patch("app.migrations.migrate_tickets.parse_json", autospec=True) as mock_parse_json:
+
+        mock_init.side_effect = lambda side: f"{side}_session_token"
+        mock_kill.return_value = None
+        mock_send.return_value = (
+            {"active_profile": {"id": "1", "name": "Super-Admin", "ticket": "1024"}},
+            {},
+        )
+        mock_fetch_tickets.return_value = ([], None)
+        mock_fetch_actors.return_value = {"requester": [], "assign": [], "observer": []}
+        mock_get.return_value = {}
+        mock_add.return_value = {"id": "9001"}
+        mock_upd.return_value = {}
+        mock_load.return_value = {}
+        mock_save.return_value = None
+        mock_parse_json.return_value = {}
+
+        yield {
+            "init": mock_init,
+            "kill": mock_kill,
+            "send": mock_send,
+            "fetch_tickets": mock_fetch_tickets,
+            "fetch_actors": mock_fetch_actors,
+            "get": mock_get,
+            "add": mock_add,
+            "upd": mock_upd,
+            "load": mock_load,
+            "save": mock_save,
+            "parse_json": mock_parse_json,
+        }
+        
+# =============================================================================
+# FIXTURE: MOCK DO CLIENTE GLPI - Patch SOMENTE o que migrate_ticket_business_rules IMPORTA
+# =============================================================================
+
+@pytest.fixture
+def mock_rule_functions():
+    """
+    Mock das funções usadas por migrate_ticket_business_rules, patchando NO MÓDULO DA MIGRAÇÃO.
+    sanitize_payload, labels e is_ticket_business_rule NÃO são mockados (têm testes próprios).
+    """
+    with patch("app.migrations.migrate_ticket_business_rules.init_session", autospec=True) as mock_init, \
+         patch("app.migrations.migrate_ticket_business_rules.kill_session", autospec=True) as mock_kill, \
+         patch("app.migrations.migrate_ticket_business_rules.list_items", autospec=True) as mock_list_items, \
+         patch("app.migrations.migrate_ticket_business_rules.list_ticket_business_rules", autospec=True) as mock_list_rules, \
+         patch("app.migrations.migrate_ticket_business_rules.fetch_rule_bundle", autospec=True) as mock_fetch_bundle, \
+         patch("app.migrations.migrate_ticket_business_rules.get_item", autospec=True) as mock_get, \
+         patch("app.migrations.migrate_ticket_business_rules.list_subitems", autospec=True) as mock_list_subitems, \
+         patch("app.migrations.migrate_ticket_business_rules.add_item", autospec=True) as mock_add, \
+         patch("app.migrations.migrate_ticket_business_rules.add_subitem", autospec=True) as mock_add_subitem, \
+         patch("app.migrations.migrate_ticket_business_rules.parse_json", autospec=True) as mock_parse_json, \
+         patch("app.migrations.migrate_ticket_business_rules.inspect_side", autospec=True) as mock_inspect, \
+         patch("app.migrations.migrate_ticket_business_rules.migrate", autospec=True) as mock_migrate:
+
+        mock_init.side_effect = lambda side: f"{side}_session_token"
+        mock_kill.return_value = None
+        mock_list_items.return_value = []
+        mock_list_rules.return_value = []
+        mock_fetch_bundle.return_value = {"rule": {}, "criteria": [], "actions": []}
+        mock_get.return_value = {}
+        mock_list_subitems.return_value = []
+        mock_add.return_value = {"id": "9001"}
+        mock_add_subitem.return_value = {"id": "1"}
+        mock_parse_json.return_value = {}
+        mock_inspect.return_value = None
+        mock_migrate.return_value = 0
+
+        yield {
+            "init": mock_init,
+            "kill": mock_kill,
+            "list_items": mock_list_items,
+            "list_rules": mock_list_rules,
+            "fetch_bundle": mock_fetch_bundle,
+            "get": mock_get,
+            "list_subitems": mock_list_subitems,
+            "add": mock_add,
+            "add_subitem": mock_add_subitem,
+            "parse_json": mock_parse_json,
+            "inspect_side": mock_inspect,
+            "migrate": mock_migrate,
+        }
+        
+# =============================================================================
+# FIXTURE: MOCK DO CLIENTE GLPI - Patch SOMENTE o que migrate_mail_receiver_rules IMPORTA
+# =============================================================================
+
+@pytest.fixture
+def mock_mail_rule_functions():
+    """
+    Mock das funções usadas por migrate_mail_receiver_rules, patchando NO MÓDULO DA MIGRAÇÃO.
+    sanatize_payload, labels e is_mail_receiver_rule NÃO são mockados (têm testes próprios).
+    """
+    with patch("app.migrations.migrate_mail_receiver_rules.init_session", autospec=True) as mock_init, \
+         patch("app.migrations.migrate_mail_receiver_rules.kill_session", autospec=True) as mock_kill, \
+         patch("app.migrations.migrate_mail_receiver_rules.list_items", autospec=True) as mock_list_items, \
+         patch("app.migrations.migrate_mail_receiver_rules.list_mail_receiver_rules", autospec=True) as mock_list_rules, \
+         patch("app.migrations.migrate_mail_receiver_rules.fetch_rule_bundle", autospec=True) as mock_fetch_bundle, \
+         patch("app.migrations.migrate_mail_receiver_rules.get_item", autospec=True) as mock_get, \
+         patch("app.migrations.migrate_mail_receiver_rules.list_subitems", autospec=True) as mock_list_subitems, \
+         patch("app.migrations.migrate_mail_receiver_rules.add_item", autospec=True) as mock_add, \
+         patch("app.migrations.migrate_mail_receiver_rules.add_subitem", autospec=True) as mock_add_subitem, \
+         patch("app.migrations.migrate_mail_receiver_rules.parse_json", autospec=True) as mock_parse_json, \
+         patch("app.migrations.migrate_mail_receiver_rules.inspect_side", autospec=True) as mock_inspect, \
+         patch("app.migrations.migrate_mail_receiver_rules.migrate", autospec=True) as mock_migrate:
+
+        mock_init.side_effect = lambda side: f"{side}_session_token"
+        mock_kill.return_value = None
+        mock_list_items.return_value = []
+        mock_list_rules.return_value = []
+        mock_fetch_bundle.return_value = {"rule": {}, "criteria": [], "actions": []}
+        mock_get.return_value = {}
+        mock_list_subitems.return_value = []
+        mock_add.return_value = {"id": "9001"}
+        mock_add_subitem.return_value = {"id": "1"}
+        mock_parse_json.return_value = {}
+        mock_inspect.return_value = None
+        mock_migrate.return_value = 0
+
+        yield {
+            "init": mock_init,
+            "kill": mock_kill,
+            "list_items": mock_list_items,
+            "list_rules": mock_list_rules,
+            "fetch_bundle": mock_fetch_bundle,
+            "get": mock_get,
+            "list_subitems": mock_list_subitems,
+            "add": mock_add,
+            "add_subitem": mock_add_subitem,
+            "parse_json": mock_parse_json,
+            "inspect_side": mock_inspect,
+            "migrate": mock_migrate,
+        }
+        
+# =============================================================================
+# FIXTURE: MOCK DO CLIENTE GLPI - Patch SOMENTE o que migrate_service_levels IMPORTA
+# =============================================================================
+
+@pytest.fixture
+def mock_sla_functions():
+    """
+    Mock das funções usadas por migrate_service_levels, patchando NO MÓDULO DA MIGRAÇÃO.
+    sanatize_payload, build_key e compute_change_service_level NÃO são mockados.
+    sweep_by_id/sweep_tasks/migrate_tasks/migrate_task_links são mockados para os
+    testes de migrate(); os testes diretos importam as funções reais.
+    """
+    def _parse_csv(value, default):
+        if not value:
+            return list(default)
+        return [item.strip() for item in value.split(",") if item.strip()]
+
+    with patch("app.migrations.migrate_service_levels.init_session", autospec=True) as mock_init, \
+         patch("app.migrations.migrate_service_levels.kill_session", autospec=True) as mock_kill, \
+         patch("app.migrations.migrate_service_levels.list_items", autospec=True) as mock_list_items, \
+         patch("app.migrations.migrate_service_levels.get_item", autospec=True) as mock_get, \
+         patch("app.migrations.migrate_service_levels.add_item", autospec=True) as mock_add, \
+         patch("app.migrations.migrate_service_levels.add_subitem", autospec=True) as mock_add_subitem, \
+         patch("app.migrations.migrate_service_levels.update_item", autospec=True) as mock_update, \
+         patch("app.migrations.migrate_service_levels.parse_csv", autospec=True) as mock_parse_csv, \
+         patch("app.migrations.migrate_service_levels.parse_json", autospec=True) as mock_parse_json, \
+         patch("app.migrations.migrate_service_levels.sweep_by_id", autospec=True) as mock_sweep_by_id, \
+         patch("app.migrations.migrate_service_levels.sweep_tasks", autospec=True) as mock_sweep_tasks, \
+         patch("app.migrations.migrate_service_levels.migrate_tasks", autospec=True) as mock_migrate_tasks, \
+         patch("app.migrations.migrate_service_levels.migrate_task_links", autospec=True) as mock_migrate_task_links, \
+         patch("app.migrations.migrate_service_levels.inspect_side", autospec=True) as mock_inspect, \
+         patch("app.migrations.migrate_service_levels.migrate", autospec=True) as mock_migrate, \
+         patch("app.migrations.migrate_service_levels.time.sleep") as mock_sleep:
+
+        mock_init.side_effect = lambda side: f"{side}_session_token"
+        mock_kill.return_value = None
+        mock_list_items.return_value = []
+        mock_get.return_value = {}
+        mock_add.return_value = {"id": "9001"}
+        mock_add_subitem.return_value = {"id": "1"}
+        mock_update.return_value = {}
+        mock_parse_csv.side_effect = _parse_csv
+        mock_parse_json.return_value = {}
+        mock_sweep_by_id.return_value = []
+        mock_sweep_tasks.return_value = []
+        mock_migrate_tasks.return_value = None
+        mock_migrate_task_links.return_value = None
+        mock_inspect.return_value = None
+        mock_migrate.return_value = 0
+        mock_sleep.return_value = None
+
+        yield {
+            "init": mock_init,
+            "kill": mock_kill,
+            "list_items": mock_list_items,
+            "get": mock_get,
+            "add": mock_add,
+            "add_subitem": mock_add_subitem,
+            "update": mock_update,
+            "parse_csv": mock_parse_csv,
+            "parse_json": mock_parse_json,
+            "sweep_by_id": mock_sweep_by_id,
+            "sweep_tasks": mock_sweep_tasks,
+            "migrate_tasks": mock_migrate_tasks,
+            "migrate_task_links": mock_migrate_task_links,
+            "inspect_side": mock_inspect,
+            "migrate": mock_migrate,
+            "sleep": mock_sleep,
+        }
