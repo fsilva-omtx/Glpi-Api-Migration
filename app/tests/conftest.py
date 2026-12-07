@@ -573,6 +573,57 @@ def mock_urllib_response():
         return response
     return _make_response
 
+# =============================================================================
+# FIXTURE: MOCK DO CLIENTE GLPI - Patch SOMENTE o que migrate_ticket_business_rules IMPORTA
+# =============================================================================
+
+@pytest.fixture
+def mock_rule_functions():
+    """
+    Mock das funções usadas por migrate_ticket_business_rules, patchando NO MÓDULO DA MIGRAÇÃO.
+    sanitize_payload, labels e is_ticket_business_rule NÃO são mockados (têm testes próprios).
+    """
+    with patch("app.migrations.migrate_ticket_business_rules.init_session", autospec=True) as mock_init, \
+         patch("app.migrations.migrate_ticket_business_rules.kill_session", autospec=True) as mock_kill, \
+         patch("app.migrations.migrate_ticket_business_rules.list_items", autospec=True) as mock_list_items, \
+         patch("app.migrations.migrate_ticket_business_rules.list_ticket_business_rules", autospec=True) as mock_list_rules, \
+         patch("app.migrations.migrate_ticket_business_rules.fetch_rule_bundle", autospec=True) as mock_fetch_bundle, \
+         patch("app.migrations.migrate_ticket_business_rules.get_item", autospec=True) as mock_get, \
+         patch("app.migrations.migrate_ticket_business_rules.list_subitems", autospec=True) as mock_list_subitems, \
+         patch("app.migrations.migrate_ticket_business_rules.add_item", autospec=True) as mock_add, \
+         patch("app.migrations.migrate_ticket_business_rules.add_subitem", autospec=True) as mock_add_subitem, \
+         patch("app.migrations.migrate_ticket_business_rules.parse_json", autospec=True) as mock_parse_json, \
+         patch("app.migrations.migrate_ticket_business_rules.inspect_side", autospec=True) as mock_inspect, \
+         patch("app.migrations.migrate_ticket_business_rules.migrate", autospec=True) as mock_migrate:
+
+        mock_init.side_effect = lambda side: f"{side}_session_token"
+        mock_kill.return_value = None
+        mock_list_items.return_value = []
+        mock_list_rules.return_value = []
+        mock_fetch_bundle.return_value = {"rule": {}, "criteria": [], "actions": []}
+        mock_get.return_value = {}
+        mock_list_subitems.return_value = []
+        mock_add.return_value = {"id": "9001"}
+        mock_add_subitem.return_value = {"id": "1"}
+        mock_parse_json.return_value = {}
+        mock_inspect.return_value = None
+        mock_migrate.return_value = 0
+
+        yield {
+            "init": mock_init,
+            "kill": mock_kill,
+            "list_items": mock_list_items,
+            "list_rules": mock_list_rules,
+            "fetch_bundle": mock_fetch_bundle,
+            "get": mock_get,
+            "list_subitems": mock_list_subitems,
+            "add": mock_add,
+            "add_subitem": mock_add_subitem,
+            "parse_json": mock_parse_json,
+            "inspect_side": mock_inspect,
+            "migrate": mock_migrate,
+        }
+
 @pytest.fixture
 def mock_mail_rule_functions():
     """
