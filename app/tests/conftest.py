@@ -574,6 +574,58 @@ def mock_urllib_response():
     return _make_response
 
 # =============================================================================
+# FIXTURE: MOCK DO CLIENTE GLPI - Patch SOMENTE o que migrate_tickets IMPORTA
+# =============================================================================
+
+@pytest.fixture
+def mock_ticket_functions():
+    """
+    Mock das funções usadas por migrate_tickets, patchando NO MÓDULO DA MIGRAÇÃO.
+    fetch_tickets/fetch_actors são mockados aqui porque têm testes próprios.
+    send_request cobre apenas getActiveProfile dentro de migrate().
+    """
+    with patch("app.migrations.migrate_tickets.init_session", autospec=True) as mock_init, \
+         patch("app.migrations.migrate_tickets.kill_session", autospec=True) as mock_kill, \
+         patch("app.migrations.migrate_tickets.send_request", autospec=True) as mock_send, \
+         patch("app.migrations.migrate_tickets.fetch_tickets", autospec=True) as mock_fetch_tickets, \
+         patch("app.migrations.migrate_tickets.fetch_actors", autospec=True) as mock_fetch_actors, \
+         patch("app.migrations.migrate_tickets.get_item", autospec=True) as mock_get, \
+         patch("app.migrations.migrate_tickets.add_item", autospec=True) as mock_add, \
+         patch("app.migrations.migrate_tickets.update_item", autospec=True) as mock_upd, \
+         patch("app.migrations.migrate_tickets.load_depara", autospec=True) as mock_load, \
+         patch("app.migrations.migrate_tickets.save_depara", autospec=True) as mock_save, \
+         patch("app.migrations.migrate_tickets.parse_json", autospec=True) as mock_parse_json:
+
+        mock_init.side_effect = lambda side: f"{side}_session_token"
+        mock_kill.return_value = None
+        mock_send.return_value = (
+            {"active_profile": {"id": "1", "name": "Super-Admin", "ticket": "1024"}},
+            {},
+        )
+        mock_fetch_tickets.return_value = ([], None)
+        mock_fetch_actors.return_value = {"requester": [], "assign": [], "observer": []}
+        mock_get.return_value = {}
+        mock_add.return_value = {"id": "9001"}
+        mock_upd.return_value = {}
+        mock_load.return_value = {}
+        mock_save.return_value = None
+        mock_parse_json.return_value = {}
+
+        yield {
+            "init": mock_init,
+            "kill": mock_kill,
+            "send": mock_send,
+            "fetch_tickets": mock_fetch_tickets,
+            "fetch_actors": mock_fetch_actors,
+            "get": mock_get,
+            "add": mock_add,
+            "upd": mock_upd,
+            "load": mock_load,
+            "save": mock_save,
+            "parse_json": mock_parse_json,
+        }
+
+# =============================================================================
 # FIXTURE: MOCK DO CLIENTE GLPI - Patch SOMENTE o que migrate_ticket_business_rules IMPORTA
 # =============================================================================
 
