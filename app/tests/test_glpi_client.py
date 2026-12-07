@@ -278,6 +278,7 @@ def test_kill_session_sem_token_nao_faz_nada(mock_settings):
         mock_send.assert_not_called()
 
 
+<<<<<<< HEAD
 def test_kill_session_ignora_erros(mock_settings):
     with patch("app.glpi.client.send_request") as mock_send:
         mock_send.side_effect = Exception("Erro de rede")
@@ -286,6 +287,21 @@ def test_kill_session_ignora_erros(mock_settings):
         kill_session("source", "token123")
 
         mock_send.assert_called_once()
+=======
+@pytest.mark.parametrize(
+    "erro",
+    [Exception("Erro de rede"), RuntimeError("falha no kill"), PermissionError("negado")],
+)
+def test_kill_session_ignora_erros(mock_settings, erro):
+    with patch("app.glpi.client.send_request") as mock_send:
+        mock_send.side_effect = erro
+
+        assert kill_session("source", "token123") is None
+
+        mock_send.assert_called_once_with(
+            "source", "GET", "killSession", session_token="token123"
+        )
+>>>>>>> feat/test-glpi
         
 def test_send_request_get_verifica_metodo_e_data_none(mock_settings):
     """GET: verifica request.get_method() == 'GET' e request.data is None."""
