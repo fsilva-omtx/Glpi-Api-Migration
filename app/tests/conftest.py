@@ -722,3 +722,73 @@ def mock_mail_rule_functions():
             "inspect_side": mock_inspect,
             "migrate": mock_migrate,
         }
+
+# =============================================================================
+# FIXTURE: MOCK DO CLIENTE GLPI - Patch SOMENTE o que migrate_service_levels IMPORTA
+# =============================================================================
+
+@pytest.fixture
+def mock_sla_functions():
+    """
+    Mock das funções usadas por migrate_service_levels, patchando NO MÓDULO DA MIGRAÇÃO.
+    sanatize_payload, build_key e compute_change_service_level NÃO são mockados.
+    sweep_by_id/sweep_tasks/migrate_tasks/migrate_task_links são mockados para os
+    testes de migrate(); os testes diretos importam as funções reais.
+    """
+    def _parse_csv(value, default):
+        if not value:
+            return list(default)
+        return [item.strip() for item in value.split(",") if item.strip()]
+
+    with patch("app.migrations.migrate_service_levels.init_session", autospec=True) as mock_init, \
+         patch("app.migrations.migrate_service_levels.kill_session", autospec=True) as mock_kill, \
+         patch("app.migrations.migrate_service_levels.list_items", autospec=True) as mock_list_items, \
+         patch("app.migrations.migrate_service_levels.get_item", autospec=True) as mock_get, \
+         patch("app.migrations.migrate_service_levels.add_item", autospec=True) as mock_add, \
+         patch("app.migrations.migrate_service_levels.add_subitem", autospec=True) as mock_add_subitem, \
+         patch("app.migrations.migrate_service_levels.update_item", autospec=True) as mock_update, \
+         patch("app.migrations.migrate_service_levels.parse_csv", autospec=True) as mock_parse_csv, \
+         patch("app.migrations.migrate_service_levels.parse_json", autospec=True) as mock_parse_json, \
+         patch("app.migrations.migrate_service_levels.sweep_by_id", autospec=True) as mock_sweep_by_id, \
+         patch("app.migrations.migrate_service_levels.sweep_tasks", autospec=True) as mock_sweep_tasks, \
+         patch("app.migrations.migrate_service_levels.migrate_tasks", autospec=True) as mock_migrate_tasks, \
+         patch("app.migrations.migrate_service_levels.migrate_task_links", autospec=True) as mock_migrate_task_links, \
+         patch("app.migrations.migrate_service_levels.inspect_side", autospec=True) as mock_inspect, \
+         patch("app.migrations.migrate_service_levels.migrate", autospec=True) as mock_migrate, \
+         patch("app.migrations.migrate_service_levels.time.sleep") as mock_sleep:
+
+        mock_init.side_effect = lambda side: f"{side}_session_token"
+        mock_kill.return_value = None
+        mock_list_items.return_value = []
+        mock_get.return_value = {}
+        mock_add.return_value = {"id": "9001"}
+        mock_add_subitem.return_value = {"id": "1"}
+        mock_update.return_value = {}
+        mock_parse_csv.side_effect = _parse_csv
+        mock_parse_json.return_value = {}
+        mock_sweep_by_id.return_value = []
+        mock_sweep_tasks.return_value = []
+        mock_migrate_tasks.return_value = None
+        mock_migrate_task_links.return_value = None
+        mock_inspect.return_value = None
+        mock_migrate.return_value = 0
+        mock_sleep.return_value = None
+
+        yield {
+            "init": mock_init,
+            "kill": mock_kill,
+            "list_items": mock_list_items,
+            "get": mock_get,
+            "add": mock_add,
+            "add_subitem": mock_add_subitem,
+            "update": mock_update,
+            "parse_csv": mock_parse_csv,
+            "parse_json": mock_parse_json,
+            "sweep_by_id": mock_sweep_by_id,
+            "sweep_tasks": mock_sweep_tasks,
+            "migrate_tasks": mock_migrate_tasks,
+            "migrate_task_links": mock_migrate_task_links,
+            "inspect_side": mock_inspect,
+            "migrate": mock_migrate,
+            "sleep": mock_sleep,
+        }
