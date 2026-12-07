@@ -30,5 +30,5 @@ def as_int(
     try:
         return int(value)
     
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
