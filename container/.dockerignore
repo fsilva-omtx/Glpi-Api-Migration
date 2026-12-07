@@ -1,0 +1,75 @@
+# Git e ferramentas locais
+**/.git
+**/.vscode
+**/.idea
+**/.agents
+**/.codex
+**/.claude
+
+# Credenciais e configurações locais
+**/.env
+**/.env.*
+!**/.env.example
+**/.ssh
+**/.aws
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+
+# Dados, execuções e backups locais
+**/dados
+**/backups
+**/*.log
+**/*.sql
+**/*.sql.gz
+**/*.sqlite3
+**/*.sqlite3-*
+**/*.tar
+**/*.tar.gz
+**/*.tgz
+**/*.zip
+
+# Saídas dos comandos GLPI
+**/*_depara.json
+**/*_origem.json
+**/*_source.json
+**/*_target.json
+**/*_dryrun.txt
+**/*_execucao.txt
+
+# Ambientes virtuais e cache Python
+**/.venv
+**/venv
+**/env
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.tox
+**/.nox
+**/.cache
+
+# Relatórios de testes
+**/.coverage
+**/.coverage.*
+**/htmlcov
+**/coverage.xml
+**/junit.xml
+
+# Dependências e artefatos locais do frontend
+**/node_modules
+**/.npm
+**/.vite
+**/dist
+**/build
+**/coverage
+
+# Arquivos temporários e do sistema
+**/*.swp
+**/*.swo
+**/*~
+**/.DS_Store
+**/Thumbs.db

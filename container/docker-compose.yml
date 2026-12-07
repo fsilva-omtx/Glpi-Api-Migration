@@ -1,7 +1,7 @@
 # Stack de um GLPI 11 (destino): MariaDB + GLPI + nginx.
-# Use pelo Makefile desta pasta (make up), que carrega o app/.env.
+# Use pelo Makefile desta pasta (make up), que carrega o backend/.env.
 # Para rodar o compose direto, a partir desta pasta:
-#   docker compose --env-file ../app/.env up -d
+#   docker compose --env-file ../backend/.env up -d
 name: glpi
 
 services:

@@ -1,6 +1,6 @@
 # Stack de um GLPI 11 (destino) para Docker Swarm: MariaDB + GLPI + nginx.
 # Use pelo Makefile desta pasta (make swarm-up): o docker stack deploy
-# não lê arquivo .env, e o Makefile exporta as variáveis do app/.env.
+# não lê arquivo .env, e o Makefile exporta as variáveis do backend/.env.
 
 version: "3.9"
 

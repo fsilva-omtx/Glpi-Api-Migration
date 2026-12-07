@@ -1,0 +1,77 @@
+# Configurações locais e credenciais
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Dados locais
+dados/*
+!dados/.gitkeep
+
+# Saídas das migrações
+*_depara.json
+*_origem.json
+*_source.json
+*_target.json
+*_dryrun.txt
+*_execucao.txt
+campos_*_origem.txt
+campos_*_destino.txt
+entidades_migradas.txt
+*.log
+
+# Backups e dumps
+backups/
+*.sql
+*.sql.gz
+*.dump
+*.bak
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+
+# Bancos locais
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Ambientes virtuais e cache Python
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+
+# Relatórios de testes
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+junit.xml
+
+# Arquivos gerados pelo Django
+/staticfiles/
+/media/
+
+# Editor e configurações locais
+.vscode/
+.idea/
+.claude/settings.local.json
+*.swp
+*.swo
+*~
+
+# Sistema operacional
+.DS_Store
+Thumbs.db

@@ -1,50 +1,88 @@
-# =====================================================================
-# Segredos: cada pessoa cria o próprio .env a partir do .env.example
-# =====================================================================
+# Configurações locais e credenciais
 .env
 .env.*
 !.env.example
+.ssh/
+.aws/
+*.pem
+*.key
+*.p12
+*.pfx
 
-# =====================================================================
-# Dados da migração: ficam só na máquina de quem executa
-# =====================================================================
-dados/*
-!dados/.gitkeep
+# Dados locais: protege dados/ em qualquer nível
+# Mantém apenas o marcador de diretório vazio
+**/dados/*
+!**/dados/.gitkeep
 
-# Saídas que o código atual grava na pasta de execução quando
-# --depara-file / --task-cache não são informados, e saídas redirecionadas
+# Saídas das migrações, inclusive fora de dados/
 *_depara.json
 *_origem.json
 *_source.json
 *_target.json
 *_dryrun.txt
 *_execucao.txt
+campos_*_origem.txt
+campos_*_destino.txt
+entidades_migradas.txt
 *.log
 
-# =====================================================================
-# Backups e dumps do GLPI (contêm a base inteira)
-# =====================================================================
-backups/
+# Backups e dumps
+**/backups/
 *.sql
 *.sql.gz
+*.dump
+*.bak
+*.tar
 *.tar.gz
+*.tgz
 *.zip
 
-# =====================================================================
-# Python
-# =====================================================================
-__pycache__/
-*.py[cod]
+# Bancos locais
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Ambientes virtuais e cache Python
 .venv/
 venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
 
-# =====================================================================
-# Editor, ferramentas e sistema operacional
-# =====================================================================
+# Relatórios de testes
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+junit.xml
+
+# Arquivos gerados pelo Django
+/backend/staticfiles/
+/backend/media/
+
+# Dependências e artefatos do frontend
+node_modules/
+dist/
+build/
+coverage/
+.vite/
+.npm/
+
+# Editor e configurações locais
 .vscode/
 .idea/
 .claude/settings.local.json
 *.swp
+*.swo
+*~
+
+# Sistema operacional
 .DS_Store
 Thumbs.db
